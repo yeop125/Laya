@@ -493,27 +493,25 @@ class DesktopPlaybackEngine(
                     // measure of the route. A Qobuz FLAC through a slow WireGuard exit once took
                     // ten seconds to bring in one, was swapped in regardless when the wait timed
                     // out, and played in pieces from then on.
-                    val seconds = if (isFallback) SWAP_PREBUFFER_SECONDS else UPGRADE_PROBE_SECONDS
-                    val prebuffer = format.sampleRate * format.channels.coerceAtLeast(1) * seconds
-                    val probeFrom = System.nanoTime()
-                    val buffered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        track.decoder.awaitBuffered(prebuffer, SWAP_PREBUFFER_TIMEOUT_MS)
+                    if (isFallback) {
+                        val prebuffer = format.sampleRate * format.channels.coerceAtLeast(1) * SWAP_PREBUFFER_SECONDS
+                        withContext(Dispatchers.IO) { track.decoder.awaitBuffered(prebuffer, SWAP_PREBUFFER_TIMEOUT_MS) }
+                    } else {
+                        val probe = probeSpeed(track)
+                        if (_state.value.song?.videoId == song.videoId && !probe.fast) {
+                            track.decoder.close()
+                            fellBackFor = song.videoId
+                            DesktopTrackLog.log(
+                                "'${song.title}': ${stream.format.summary.ifBlank { "the new copy" }} from " +
+                                    "${DesktopMusicSources.sourceNameFor(stream)} is too slow on this connection " +
+                                    "(${probe.measured}); staying on what is playing",
+                            )
+                            if (probe.cannotKeepUp) holdLossless()
+                            return@fold
+                        }
                     }
-                    val probeMs = (System.nanoTime() - probeFrom) / 1_000_000
                     if (_state.value.song?.videoId != song.videoId) {
                         track.decoder.close()
-                        return@fold
-                    }
-                    if (!isFallback && (!buffered || probeMs * UPGRADE_MIN_SPEED > seconds * 1_000L)) {
-                        track.decoder.close()
-                        fellBackFor = song.videoId
-                        holdLossless()
-                        DesktopTrackLog.log(
-                            "'${song.title}': ${stream.format.summary.ifBlank { "the new copy" }} from " +
-                                "${DesktopMusicSources.sourceNameFor(stream)} is too slow on this connection " +
-                                "(${if (buffered) "${seconds}s of audio took ${probeMs}ms" else "not ${seconds}s of audio in ${probeMs}ms"}); " +
-                                "staying on what is playing",
-                        )
                         return@fold
                     }
                     commands += Command.ReplaceCurrent(track, playWhenReady = _state.value.isPlaying)
@@ -562,15 +560,47 @@ class DesktopPlaybackEngine(
      * Times how fast [track] fills its first [UPGRADE_PROBE_SECONDS] of audio, off the audio
      * thread, and says whether that came in quickly enough to play without gaps.
      */
-    private suspend fun outrunsRealTime(track: Track): Pair<Boolean, String> {
+    private class SpeedProbe(
+        /** How many times real time the audio came in once it had started, or 0 for not at all. */
+        val speed: Double,
+        val measured: String,
+    ) {
+        /** Quick enough to take: the 20 s reserve then only grows. */
+        val fast get() = speed >= UPGRADE_MIN_SPEED
+
+        /** Not even real time: the route itself is too slow, not just this copy. */
+        val cannotKeepUp get() = speed < 1.0
+    }
+
+    /**
+     * Times how fast [track] brings in [UPGRADE_PROBE_SECONDS] of audio, off the audio thread.
+     *
+     * Only from its first half-second on: the connection and the seek's request through the
+     * tunnel take a second or two whatever the route's speed, and counted in, they made a stream
+     * coming in at twice real time look too slow to play ("4s of audio took 3343ms").
+     */
+    private suspend fun probeSpeed(track: Track): SpeedProbe {
         val format = track.decoder.outputFormat
-        val seconds = UPGRADE_PROBE_SECONDS
-        val prebuffer = format.sampleRate * format.channels.coerceAtLeast(1) * seconds
-        val from = System.nanoTime()
-        val buffered = withContext(Dispatchers.IO) { track.decoder.awaitBuffered(prebuffer, SWAP_PREBUFFER_TIMEOUT_MS) }
-        val ms = (System.nanoTime() - from) / 1_000_000
-        val fast = buffered && ms * UPGRADE_MIN_SPEED <= seconds * 1_000L
-        return fast to (if (buffered) "${seconds}s of audio took ${ms}ms" else "not ${seconds}s of audio in ${ms}ms")
+        val perSecond = format.sampleRate * format.channels.coerceAtLeast(1)
+        return withContext(Dispatchers.IO) {
+            val opened = System.nanoTime()
+            if (!track.decoder.awaitBuffered(perSecond / 2, SWAP_PREBUFFER_TIMEOUT_MS)) {
+                val ms = (System.nanoTime() - opened) / 1_000_000
+                return@withContext SpeedProbe(0.0, "no audio in ${ms}ms")
+            }
+            val latencyMs = (System.nanoTime() - opened) / 1_000_000
+            val from = System.nanoTime()
+            val target = perSecond / 2 + perSecond * UPGRADE_PROBE_SECONDS
+            val buffered = track.decoder.awaitBuffered(target, SWAP_PREBUFFER_TIMEOUT_MS)
+            val ms = ((System.nanoTime() - from) / 1_000_000).coerceAtLeast(1)
+            val speed = if (buffered) UPGRADE_PROBE_SECONDS * 1_000.0 / ms else UPGRADE_PROBE_SECONDS * 1_000.0 / ms / 2
+            SpeedProbe(
+                speed,
+                "first audio after ${latencyMs}ms, then ${UPGRADE_PROBE_SECONDS}s of audio " +
+                    (if (buffered) "in ${ms}ms" else "not in ${ms}ms") +
+                    " — " + String.format(java.util.Locale.ROOT, "%.1f", speed) + "x real time",
+            )
+        }
     }
 
     /** The song and copy [swapStream] is opening, so a second search does not open it again. */
@@ -886,15 +916,15 @@ class DesktopPlaybackEngine(
                     onSuccess = {
                         // Timed as a mid-song upgrade is: a copy this connection cannot carry
                         // would only stall once it is heard.
-                        val (fast, measured) = outrunsRealTime(it)
-                        if (!fast) {
+                        val probe = probeSpeed(it)
+                        if (!probe.fast) {
                             it.decoder.close()
-                            holdLossless()
                             DesktopTrackLog.log(
                                 "incoming '${song.title}': ${better.format.summary.ifBlank { "the new copy" }} from " +
                                     "${DesktopMusicSources.sourceNameFor(better)} is too slow on this connection " +
-                                    "($measured); staying on ${DesktopMusicSources.sourceNameFor(opened)}",
+                                    "(${probe.measured}); staying on ${DesktopMusicSources.sourceNameFor(opened)}",
                             )
+                            if (probe.cannotKeepUp) holdLossless()
                             settleIncomingSearch(song)
                             return@fold
                         }
@@ -2470,14 +2500,14 @@ class DesktopPlaybackEngine(
         private const val UPGRADE_PROBE_SECONDS = 4
 
         /** How long every track plays from YouTube after a lossless copy could not keep up. */
-        private const val LOSSLESS_HOLD_MS = 10 * 60_000L
+        private const val LOSSLESS_HOLD_MS = 5 * 60_000L
 
         /** Decode-ahead reserves, in seconds: YouTube's (as before) and a lossless stream's. */
         private const val DEFAULT_AHEAD_SECONDS = 8
         private const val LOSSLESS_AHEAD_SECONDS = 20
 
         /** How much faster than real time that has to come in for the upgrade to be taken. */
-        private const val UPGRADE_MIN_SPEED = 1.5
+        private const val UPGRADE_MIN_SPEED = 1.2
 
         /** How much waiting on the decoder, within [STARVATION_WINDOW_MS], sends a copy back. */
         private const val STARVATION_FALLBACK_MS = 1_500L

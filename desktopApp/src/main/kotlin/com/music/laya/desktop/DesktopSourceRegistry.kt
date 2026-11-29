@@ -322,6 +322,7 @@ internal object DesktopSourceRegistry {
         song: Song,
         quality: String?,
         excludedSourceId: String? = null,
+        losslessAllowed: Boolean = true,
     ): Result<DesktopLiveResolution> = runCatching {
         val available = playbackAdapters(quality)
         val owned = available.any { it.owns(song) } ||
@@ -359,6 +360,13 @@ internal object DesktopSourceRegistry {
             available.filter {
                 it.config.kind != DesktopSourceKind.YOUTUBE && it.config.id != excludedSourceId
             }
+        }
+        // The connection could not carry a lossless stream a moment ago: YouTube alone, so the
+        // track neither starts on a copy that will stall nor swaps to one mid-song.
+        if (!losslessAllowed && youtube != null && higher.isNotEmpty() && !song.isVideo) {
+            DesktopTrackLog.log("'${song.title}' plays from YouTube: lossless is on hold while the connection is slow")
+            val stream = youtube.resolve(song, quality).getOrNull()
+            if (stream != null) return@runCatching DesktopLiveResolution(stream)
         }
         // Nothing outranks YouTube, so there is no race to run — this is the plain resolve.
         if (higher.isEmpty() || youtube == null) {

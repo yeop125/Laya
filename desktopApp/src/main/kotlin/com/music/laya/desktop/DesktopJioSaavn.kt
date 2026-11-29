@@ -204,8 +204,10 @@ internal object DesktopMusicSources {
         song: Song,
         qualityOverride: String? = null,
         excludedSourceId: String? = null,
+        /** False while the connection has lately been too slow for lossless: YouTube only. */
+        losslessAllowed: Boolean = true,
     ): Result<DesktopLiveResolution> =
-        DesktopSourceRegistry.resolveLive(song, qualityOverride, excludedSourceId)
+        DesktopSourceRegistry.resolveLive(song, qualityOverride, excludedSourceId, losslessAllowed)
 
     /** A second look, asked from scratch once the first one settled for nothing better. */
     suspend fun upgradeFor(song: Song, playing: DesktopStream?): DesktopStream? =

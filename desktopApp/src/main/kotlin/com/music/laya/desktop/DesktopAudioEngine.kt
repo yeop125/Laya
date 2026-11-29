@@ -313,7 +313,7 @@ class DesktopPlaybackEngine(
             // sitting right there.
             val localUrl = DesktopDownloadManager.savedFile(song)?.toAbsolutePath()?.toString()
             val resolved = localUrl?.let { Result.success(DesktopLiveResolution(DesktopStream(it))) }
-                ?: DesktopMusicSources.resolveLive(song, audioQuality, excludedSourceId)
+                ?: DesktopMusicSources.resolveLive(song, audioQuality, excludedSourceId, losslessAllowed = !losslessOnHold())
             resolved.fold(
                 onSuccess = { live ->
                     val opened = openTrack(song, live.stream, startAtMs)
@@ -359,6 +359,10 @@ class DesktopPlaybackEngine(
                     outputFormat = decoder.outputFormat,
                     durationUs = decoder.durationUs,
                     measuredFormat = decoder.measuredFormat,
+                    // A lossless stream reads several times YouTube's bytes through the same route;
+                    // a longer reserve rides out the slow patches that would otherwise be heard.
+                    aheadSamples = decoder.outputFormat.sampleRate * decoder.outputFormat.channels.coerceAtLeast(1) *
+                        (if (stream.format.isLossless) LOSSLESS_AHEAD_SECONDS else DEFAULT_AHEAD_SECONDS),
                     name = "Laya-Decode ${song.title.take(24)}",
                 )
                 Track(song, ahead, stream, startAtMs * 1_000).also(::bindKaraoke)
@@ -420,8 +424,13 @@ class DesktopPlaybackEngine(
         if (better == null) return false
         val current = _state.value
         if (current.song?.videoId != song.videoId) return true
-        // Gone back to the lighter copy because this one could not keep up: not again this song.
+        // Gone back to the lighter copy because this one could not keep up: not again this song,
+        // nor any other while the connection is slow.
         if (fellBackFor == song.videoId) return true
+        if (better.format.isLossless && losslessOnHold()) {
+            DesktopTrackLog.log("keeping '${song.title}' on what is playing: lossless is on hold while the connection is slow")
+            return true
+        }
         // This copy is already playing, or already on its way in from another search.
         if (this.current?.let { it.song.videoId == song.videoId && it.stream.url == better.url } == true) return true
         if (swappingIn == song.videoId to better.url) return true
@@ -498,6 +507,7 @@ class DesktopPlaybackEngine(
                     if (!isFallback && (!buffered || probeMs * UPGRADE_MIN_SPEED > seconds * 1_000L)) {
                         track.decoder.close()
                         fellBackFor = song.videoId
+                        holdLossless()
                         DesktopTrackLog.log(
                             "'${song.title}': ${stream.format.summary.ifBlank { "the new copy" }} from " +
                                 "${DesktopMusicSources.sourceNameFor(stream)} is too slow on this connection " +
@@ -533,6 +543,36 @@ class DesktopPlaybackEngine(
         track.fallback = (playing.fallback ?: playing.stream).takeIf { it.url != track.stream.url }
     }
 
+    /** Until when (wall clock, ms) no lossless copy is asked for or swapped in; see [holdLossless]. */
+    @Volatile private var losslessHeldUntilMs = 0L
+
+    private fun losslessOnHold(): Boolean = System.currentTimeMillis() < losslessHeldUntilMs
+
+    /**
+     * A lossless copy just could not keep up: the route (a WireGuard exit, usually) is slow right
+     * now, and the next one would stall too. Every track plays from YouTube for a while, and
+     * lossless is tried again once that has passed.
+     */
+    private fun holdLossless() {
+        losslessHeldUntilMs = System.currentTimeMillis() + LOSSLESS_HOLD_MS
+        DesktopTrackLog.log("lossless on hold for ${LOSSLESS_HOLD_MS / 60_000} minutes: the connection cannot keep up with it")
+    }
+
+    /**
+     * Times how fast [track] fills its first [UPGRADE_PROBE_SECONDS] of audio, off the audio
+     * thread, and says whether that came in quickly enough to play without gaps.
+     */
+    private suspend fun outrunsRealTime(track: Track): Pair<Boolean, String> {
+        val format = track.decoder.outputFormat
+        val seconds = UPGRADE_PROBE_SECONDS
+        val prebuffer = format.sampleRate * format.channels.coerceAtLeast(1) * seconds
+        val from = System.nanoTime()
+        val buffered = withContext(Dispatchers.IO) { track.decoder.awaitBuffered(prebuffer, SWAP_PREBUFFER_TIMEOUT_MS) }
+        val ms = (System.nanoTime() - from) / 1_000_000
+        val fast = buffered && ms * UPGRADE_MIN_SPEED <= seconds * 1_000L
+        return fast to (if (buffered) "${seconds}s of audio took ${ms}ms" else "not ${seconds}s of audio in ${ms}ms")
+    }
+
     /** The song and copy [swapStream] is opening, so a second search does not open it again. */
     @Volatile private var swappingIn: Pair<String, String>? = null
 
@@ -558,6 +598,7 @@ class DesktopPlaybackEngine(
                 DesktopMusicSources.sourceNameFor(fallback),
         )
         fellBackFor = song.videoId
+        holdLossless()
         upgradeJob?.cancel()
         swapStream(song, fallback, _state.value.positionMs, isFallback = true)
     }
@@ -788,7 +829,7 @@ class DesktopPlaybackEngine(
                 // Raced whether armed late or read ahead: the deck is ready on the first copy to
                 // answer, and a better one replaces it through [upgradeIncoming] before it is
                 // heard — so Automix blends into the FLAC without the deck waiting on a slow source.
-                else -> DesktopMusicSources.resolveLive(song, audioQuality)
+                else -> DesktopMusicSources.resolveLive(song, audioQuality, losslessAllowed = !losslessOnHold())
             }
             resolved.fold(
                 onSuccess = { live ->
@@ -835,7 +876,7 @@ class DesktopPlaybackEngine(
         scope.launch {
             val better = runCatching { pending.await() }.getOrNull()
                 ?.takeIf { DesktopMusicSources.worthSwapping(it.format, opened.format) }
-            if (better == null) {
+            if (better == null || (better.format.isLossless && losslessOnHold())) {
                 settleIncomingSearch(song)
                 return@launch
             }
@@ -843,6 +884,20 @@ class DesktopPlaybackEngine(
             if (upcoming?.song?.videoId == song.videoId && fadeRemaining <= 0 && !displaySwitched) {
                 openTrack(song, better, startAtMs = 0).fold(
                     onSuccess = {
+                        // Timed as a mid-song upgrade is: a copy this connection cannot carry
+                        // would only stall once it is heard.
+                        val (fast, measured) = outrunsRealTime(it)
+                        if (!fast) {
+                            it.decoder.close()
+                            holdLossless()
+                            DesktopTrackLog.log(
+                                "incoming '${song.title}': ${better.format.summary.ifBlank { "the new copy" }} from " +
+                                    "${DesktopMusicSources.sourceNameFor(better)} is too slow on this connection " +
+                                    "($measured); staying on ${DesktopMusicSources.sourceNameFor(opened)}",
+                            )
+                            settleIncomingSearch(song)
+                            return@fold
+                        }
                         it.fallback = opened
                         commands += Command.ReplaceUpcoming(it)
                     },
@@ -2413,6 +2468,13 @@ class DesktopPlaybackEngine(
 
         /** How much of an upgrade is decoded before it is swapped in, timing the route. */
         private const val UPGRADE_PROBE_SECONDS = 4
+
+        /** How long every track plays from YouTube after a lossless copy could not keep up. */
+        private const val LOSSLESS_HOLD_MS = 10 * 60_000L
+
+        /** Decode-ahead reserves, in seconds: YouTube's (as before) and a lossless stream's. */
+        private const val DEFAULT_AHEAD_SECONDS = 8
+        private const val LOSSLESS_AHEAD_SECONDS = 20
 
         /** How much faster than real time that has to come in for the upgrade to be taken. */
         private const val UPGRADE_MIN_SPEED = 1.5

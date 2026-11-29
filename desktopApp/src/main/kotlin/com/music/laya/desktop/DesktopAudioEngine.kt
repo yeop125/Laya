@@ -202,6 +202,9 @@ class DesktopPlaybackEngine(
         /** [checkStarvation] has already asked to go back to [fallback]. */
         var fallbackRequested = false
 
+        /** This is the copy gone back to: it has nothing to go back to itself. */
+        var isFallbackCopy = false
+
         /**
          * Where this (incoming) deck's decoder was moved ahead of its Automix entry, or -1. Seeking
          * there when the blend starts emptied the decode-ahead and left the audio thread waiting on
@@ -448,6 +451,7 @@ class DesktopPlaybackEngine(
         scope.launch {
             try { openTrack(song, stream, positionMs).fold(
                 onSuccess = { track ->
+                    track.isFallbackCopy = isFallback
                     track.fallback = fallback?.takeIf { it.url != stream.url }
                     val latest = _state.value
                     if (latest.song?.videoId != song.videoId) {
@@ -475,12 +479,31 @@ class DesktopPlaybackEngine(
                     // Hand it over only once it has audio decoded ahead, so the crossfade never
                     // waits on the network.
                     val format = track.decoder.outputFormat
-                    val prebuffer = format.sampleRate * format.channels.coerceAtLeast(1) * SWAP_PREBUFFER_SECONDS
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    // The copy going back is the light one: a second of it is enough. An upgrade
+                    // has to show it can outrun real time first — the buffer filled here is also a
+                    // measure of the route. A Qobuz FLAC through a slow WireGuard exit once took
+                    // ten seconds to bring in one, was swapped in regardless when the wait timed
+                    // out, and played in pieces from then on.
+                    val seconds = if (isFallback) SWAP_PREBUFFER_SECONDS else UPGRADE_PROBE_SECONDS
+                    val prebuffer = format.sampleRate * format.channels.coerceAtLeast(1) * seconds
+                    val probeFrom = System.nanoTime()
+                    val buffered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         track.decoder.awaitBuffered(prebuffer, SWAP_PREBUFFER_TIMEOUT_MS)
                     }
+                    val probeMs = (System.nanoTime() - probeFrom) / 1_000_000
                     if (_state.value.song?.videoId != song.videoId) {
                         track.decoder.close()
+                        return@fold
+                    }
+                    if (!isFallback && (!buffered || probeMs * UPGRADE_MIN_SPEED > seconds * 1_000L)) {
+                        track.decoder.close()
+                        fellBackFor = song.videoId
+                        DesktopTrackLog.log(
+                            "'${song.title}': ${stream.format.summary.ifBlank { "the new copy" }} from " +
+                                "${DesktopMusicSources.sourceNameFor(stream)} is too slow on this connection " +
+                                "(${if (buffered) "${seconds}s of audio took ${probeMs}ms" else "not ${seconds}s of audio in ${probeMs}ms"}); " +
+                                "staying on what is playing",
+                        )
                         return@fold
                     }
                     commands += Command.ReplaceCurrent(track, playWhenReady = _state.value.isPlaying)
@@ -498,6 +521,16 @@ class DesktopPlaybackEngine(
                 if (swappingIn == marker) swappingIn = null
             }
         }
+    }
+
+    /**
+     * The copy [track] replaces is what it goes back to should it not keep up — set here, on the
+     * audio thread, where which track is playing is certain.
+     */
+    private fun inheritFallback(playing: Track, track: Track) {
+        if (track.fallback != null || track.isFallbackCopy) return
+        if (playing.song.videoId != track.song.videoId) return
+        track.fallback = (playing.fallback ?: playing.stream).takeIf { it.url != track.stream.url }
     }
 
     /** The song and copy [swapStream] is opening, so a second search does not open it again. */
@@ -1699,6 +1732,7 @@ class DesktopPlaybackEngine(
             beginSwap(playing, track)
             return
         }
+        playing?.let { inheritFallback(it, track) }
         // Paused since it was opened ahead of the playhead: bring it back to where playback is.
         val heardUs = playhead.peek(sink.framesPlayed())
         if (track.startUs - heardUs > UPGRADE_RESEEK_THRESHOLD_MS * 1_000) {
@@ -1725,6 +1759,7 @@ class DesktopPlaybackEngine(
 
     /** Fades [track] in over [playing] from where the audio handed to the device ends. */
     private fun beginSwap(playing: Track, track: Track) {
+        inheritFallback(playing, track)
         run {
             // Where the audio already handed to the device ends: the new rendition picks up there.
             val endUs = playhead.peek(framesWritten)
@@ -2375,6 +2410,12 @@ class DesktopPlaybackEngine(
 
         /** Decoded ahead before a mid-song swap is handed to the audio thread. */
         private const val SWAP_PREBUFFER_SECONDS = 1
+
+        /** How much of an upgrade is decoded before it is swapped in, timing the route. */
+        private const val UPGRADE_PROBE_SECONDS = 4
+
+        /** How much faster than real time that has to come in for the upgrade to be taken. */
+        private const val UPGRADE_MIN_SPEED = 1.5
 
         /** How much waiting on the decoder, within [STARVATION_WINDOW_MS], sends a copy back. */
         private const val STARVATION_FALLBACK_MS = 1_500L

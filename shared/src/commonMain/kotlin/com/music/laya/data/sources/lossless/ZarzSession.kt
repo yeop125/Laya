@@ -229,6 +229,7 @@ class ZarzSession internal constructor(
     private suspend fun call(method: String, path: String, text: String?, headers: Map<String, String>): JsonObject {
         refreshIfDue()
         var providerRetries = 0
+        var sessionRetries = 0
         while (true) {
             val current = record
             if (!current.usable(Clock.System.now())) {
@@ -253,6 +254,14 @@ class ZarzSession internal constructor(
                     providerRetries++
                     delay(PROVIDER_RETRY_MS)
                 }
+                rejected && sessionRetries < 1 && renewedSince(current) -> {
+                    // As Mornye: another call (or a silent bootstrap) already holds a newer
+                    // session than the one this request was signed with. A second Qobuz search
+                    // racing the first used to drop that fresh session and ask for the captcha
+                    // again, forty seconds after it was passed.
+                    sessionRetries++
+                    TrackLog.d(TAG, "$appVersion: broker refused an older session on $path; retrying with the one now held")
+                }
                 rejected -> {
                     TrackLog.w(
                         TAG,
@@ -268,6 +277,25 @@ class ZarzSession internal constructor(
                 )
             }
         }
+    }
+
+    /**
+     * Whether a usable session other than [used] is held now — after first asking the broker's
+     * bootstrap, which, as Mornye does on a refusal, may grant this install a fresh session
+     * without the captcha. Only when it answers with a challenge does the listener have to see one.
+     */
+    private suspend fun renewedSince(used: Record): Boolean {
+        fun newer() = record.usable(Clock.System.now()) && record.sessionId != used.sessionId
+        if (newer()) return true
+        val challenge = runCatching { verificationUrl() }.getOrElse {
+            TrackLog.w(TAG, "$appVersion: bootstrap after a refusal failed: ${it.message}")
+            return false
+        }
+        if (challenge.isEmpty() && newer()) {
+            TrackLog.d(TAG, "$appVersion: broker granted a new session without a check; ends ${describeExpiry()}")
+            return true
+        }
+        return false
     }
 
     /**

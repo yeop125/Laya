@@ -251,6 +251,8 @@ class DesktopPlaybackEngine(
         class SeekTo(val millis: Long) : Command
         /** Blend into the already-prepared next track right now, over [fadeSeconds]. */
         class MixNow(val fadeSeconds: Int) : Command
+        /** Plays the prepared incoming deck from its start, as a cut: see [load]. */
+        class StartUpcoming(val song: Song, val playWhenReady: Boolean) : Command
         data object ClearUpcoming : Command
         data object Reconfigure : Command
         data object Flush : Command
@@ -268,6 +270,21 @@ class DesktopPlaybackEngine(
         retryingSongId = null
         // A new track: what its predecessor's versions were playing is no longer wanted.
         versionStreams.clear()
+        // Next pressed (or the queue moved on by hand) to the track whose deck is already open:
+        // play that deck rather than resolve the track again. It is often already the lossless
+        // copy, upgraded while the previous song played; resolving afresh threw it away and the
+        // song started on YouTube, reaching the FLAC only a dozen seconds in.
+        if (startAtMs <= 0L && nextDeckOpenId == song.videoId && !blendActive && !displaySwitched) {
+            resolveJob?.cancel()
+            nextResolveJob?.cancel()
+            upgradeJob?.cancel()
+            preparedKey = null
+            if (fellBackFor != song.videoId) fellBackFor = null
+            searchingBetterFor = null
+            _state.value = DesktopPlaybackState(song = song, volume = volume, isLoading = true)
+            commands += Command.StartUpcoming(song, playWhenReady)
+            return
+        }
         loadInternal(
             song,
             playWhenReady,
@@ -1554,6 +1571,54 @@ class DesktopPlaybackEngine(
         onEnded()
     }
 
+    /**
+     * Cuts to the prepared incoming deck, from its start. Should it be gone by now — cleared, or
+     * taken by a blend — the track is resolved as any other.
+     */
+    private fun startUpcoming(song: Song, playWhenReady: Boolean) {
+        val track = upcoming
+        if (track == null || track.song.videoId != song.videoId || fadeRemaining > 0 || displaySwitched) {
+            scope.launch { loadInternal(song, playWhenReady, excludedSourceId = refusedSources[song.videoId]) }
+            return
+        }
+        upcoming = null
+        nextDeckOpenId = null
+        nextSong = null
+        blendActive = false
+        // Automix may have moved it to its cue point, and read it through the blend's buffer.
+        if (track.preCuedUs > 0 || track.startUs != 0L || track.dropDecodedSamples > 0) {
+            track.decoder.seek(0)
+            track.seekKaraoke(0)
+        }
+        track.preCuedUs = -1
+        track.startUs = 0
+        track.dropDecodedSamples = 0
+        track.tempo = null
+        track.tempoRate = 1.0
+        track.tempoDrained = false
+        incomingSourceFrames = 0.0
+        DesktopTrackLog.log(
+            "'${song.title}' plays from its prepared deck " +
+                "(${track.stream.format.summary.ifBlank { DesktopMusicSources.sourceNameFor(track.stream) }})",
+        )
+        sink.flush()
+        framesWritten = sink.framesPlayed()
+        framesAtOutputStart = framesWritten
+        activePlan = null
+        transitionEcho = null
+        transitionBeatRepeat = null
+        transitionReverb = null
+        transitionTexture = null
+        beatRepeatActive = false
+        beatRepeatLatched = false
+        reverbActive = false
+        textureActive = false
+        outgoingFilter.open()
+        incomingFilter.open()
+        equalizerIncoming.reset()
+        startTrack(track, playWhenReady)
+    }
+
     private fun promoteUpcoming() {
         val incoming = upcoming ?: return
         val plan = activePlan
@@ -1730,6 +1795,7 @@ class DesktopPlaybackEngine(
                 is Command.SeekTo -> performSeek(command.millis)
                 is Command.MixNow -> startSkipMix(command.fadeSeconds)
                 Command.Reconfigure -> reconfigureSink()
+                is Command.StartUpcoming -> startUpcoming(command.song, command.playWhenReady)
                 Command.ClearUpcoming -> {
                     upcoming?.decoder?.close()
                     upcoming = null

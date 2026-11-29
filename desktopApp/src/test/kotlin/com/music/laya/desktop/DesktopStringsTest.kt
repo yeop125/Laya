@@ -2,6 +2,7 @@ package com.music.laya.desktop
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -55,6 +56,29 @@ class DesktopStringsTest {
             Regex("""name="([^"]+)"""").findAll(input.readBytes().decodeToString())
                 .map { it.groupValues[1] }
                 .toSet()
+        }
+    }
+
+    @Test
+    fun `in Korean, Settings gets the English and the Korean of a string`() {
+        val before = DesktopStrings.language.value
+        try {
+            DesktopStrings.setLanguage("ko")
+            // A catalogued key: shown in Korean, paired with its English.
+            val shown = DesktopStrings["prefer_music_only", "Prefer music-only version"]
+            assertEquals("음원 버전 우선", shown)
+            assertEquals("Prefer music-only version" to "음원 버전 우선", DesktopStrings.bilingual(shown))
+            // A key only the desktop's Korean has: the English is the call site's own.
+            val desktopOnly = DesktopStrings["d_wg_use", "Use WireGuard"]
+            assertEquals("Use WireGuard" to "WireGuard 사용", DesktopStrings.bilingual(desktopOnly))
+            // English written straight into the code.
+            assertEquals("Sleep timer" to "취침 타이머", DesktopStrings.bilingual("Sleep timer"))
+            // Nothing to pair: shown once.
+            assertNull(DesktopStrings.bilingual("WireGuard"))
+            DesktopStrings.setLanguage("en")
+            assertNull(DesktopStrings.bilingual(DesktopStrings["prefer_music_only", "Prefer music-only version"]))
+        } finally {
+            DesktopStrings.setLanguage(before)
         }
     }
 

@@ -49,9 +49,6 @@ object DesktopStrings {
     /** The stored choice: a tag, or blank for the system's own language. */
     val language: StateFlow<String> = _language
 
-    init {
-        current = catalogue(resolvedTag())
-    }
 
     /** Which catalogue is actually in use, after the system default is resolved. */
     fun resolvedTag(): String {
@@ -104,8 +101,33 @@ object DesktopStrings {
      * The fallback is the English text the call site would otherwise have held literally, so an
      * untranslated key still reads as the sentence it was written as.
      */
-    operator fun get(key: String, fallback: String = key): String =
-        current[key] ?: english[key] ?: fallback
+    operator fun get(key: String, fallback: String = key): String {
+        val shown = current[key] ?: english[key] ?: fallback
+        shownKeys[shown] = key
+        fallbacks.putIfAbsent(key, fallback)
+        return shown
+    }
+
+    /** Which key each string handed out came from, and the English each call site wrote: for [bilingual]. */
+    private val shownKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val fallbacks = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * The English and the Korean of a string this catalogue handed out, for Settings to show both
+     * (English first, the Korean under it), or null when the app is not in Korean or there is no
+     * second language to show. Strings written straight into the code, with no key, are looked up
+     * in [DesktopBilingual].
+     */
+    fun bilingual(shown: String): Pair<String, String>? {
+        if (resolvedTag() != "ko" || shown.isBlank()) return null
+        val key = shownKeys[shown]
+        val inEnglish = key?.let { english[it] ?: fallbacks[it] } ?: shown.takeUnless { it.any(::isHangul) }
+        val inKorean = key?.let { current[it] } ?: DesktopBilingual.korean(shown)
+        if (inEnglish == null || inKorean == null || inEnglish == inKorean) return null
+        return inEnglish to inKorean
+    }
+
+    private fun isHangul(c: Char) = c in '\uAC00'..'\uD7A3' || c in '\u3131'..'\u318E'
 
     /** As [get], with Android's `%1$s`-style positional arguments filled in. */
     fun format(key: String, vararg arguments: Any?, fallback: String = key): String =
@@ -143,6 +165,13 @@ object DesktopStrings {
     }
 
     private val UNICODE_ESCAPE = Regex("""\\u([0-9a-fA-F]{4})""")
+
+    // Last, after every property the catalogue reader uses. Run where it once stood, above
+    // [UNICODE_ESCAPE], it found that still null, every catalogue failed to load, and a language
+    // chosen in an earlier run came up in English at every launch until it was picked again.
+    init {
+        current = catalogue(resolvedTag())
+    }
 
     internal const val KEY_LANGUAGE = "app_language"
 }

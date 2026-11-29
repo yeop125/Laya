@@ -8650,13 +8650,17 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
     // still left its 18dp behind and the surviving ones sat under a band of empty space.
     Column(if (visible) Modifier.padding(bottom = 20.dp) else Modifier) {
         if (visible) {
-            Text(
-                title.uppercase(),
-                color = DesktopSecondary,
-                style = MaterialTheme.typography.labelSmall,
-                // In line with the rows' own text, now that no card sets them in.
-                modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
-            )
+            // In Korean: the English heading, and the Korean under it.
+            val both = DesktopStrings.bilingual(title)
+            // In line with the rows' own text, now that no card sets them in.
+            Column(Modifier.padding(top = 10.dp, bottom = 4.dp)) {
+                Text(
+                    (both?.first ?: title).uppercase(),
+                    color = DesktopSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                both?.let { Text(it.second, color = DesktopSecondary, style = MaterialTheme.typography.labelSmall) }
+            }
         }
         Column {
             CompositionLocalProvider(
@@ -8692,10 +8696,48 @@ private fun settingsRowVisible(title: String, subtitle: String = ""): Boolean {
     return hit
 }
 
+/**
+ * A settings title, and in Korean the English first with the Korean under it, stacked so the two
+ * never overlap.
+ */
+@Composable
+private fun SettingsTitleText(text: String) {
+    val both = DesktopStrings.bilingual(text)
+    Text(both?.first ?: text, style = MaterialTheme.typography.bodyLarge)
+    both?.let { Text(it.second, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.78f)) }
+}
+
+/** A settings subtitle, bilingual the same way as [SettingsTitleText]. */
+@Composable
+private fun SettingsSubtitleText(text: String, maxLines: Int = 3) {
+    if (text.isBlank()) return
+    val both = DesktopStrings.bilingual(text)
+    Text(
+        both?.first ?: text,
+        color = DesktopSecondary,
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+    both?.let {
+        Text(
+            it.second,
+            color = DesktopSecondary.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** What a row is found by in the settings search: what it shows, and its English and Korean. */
+private fun settingsSearchText(vararg shown: String): String =
+    shown.joinToString(" ") { text -> DesktopStrings.bilingual(text)?.let { "${it.first} ${it.second}" } ?: text }
+
 /** A settings row that opens something rather than toggling it. */
 @Composable
 private fun SettingsNavigationRow(title: String, subtitle: String, onClick: () -> Unit) {
-    if (!settingsRowVisible(title, subtitle)) return
+    if (!settingsRowVisible(title, settingsSearchText(title, subtitle))) return
     Row(
         Modifier
             .fillMaxWidth()
@@ -8704,14 +8746,8 @@ private fun SettingsNavigationRow(title: String, subtitle: String, onClick: () -
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = DesktopSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            SettingsTitleText(title)
+            SettingsSubtitleText(subtitle, maxLines = 2)
         }
         Spacer(Modifier.width(10.dp))
         Icon(
@@ -8761,7 +8797,7 @@ internal fun DesktopBareSlider(
 
 @Composable
 private fun SettingsToggle(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    if (!settingsRowVisible(title, subtitle)) return
+    if (!settingsRowVisible(title, settingsSearchText(title, subtitle))) return
     Row(
         Modifier
             .fillMaxWidth()
@@ -8770,8 +8806,8 @@ private fun SettingsToggle(title: String, subtitle: String, checked: Boolean, on
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, color = DesktopSecondary, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            SettingsTitleText(title)
+            SettingsSubtitleText(subtitle)
         }
         Spacer(Modifier.width(18.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange, colors = desktopSwitchColors())
@@ -8787,7 +8823,7 @@ private fun SettingsRow(
     status: Pair<String, Color>? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    if (!settingsRowVisible(title, subtitle)) return
+    if (!settingsRowVisible(title, settingsSearchText(title, subtitle))) return
     Row(
         Modifier
             .fillMaxWidth()
@@ -8803,8 +8839,8 @@ private fun SettingsRow(
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, color = DesktopSecondary, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            SettingsTitleText(title)
+            SettingsSubtitleText(subtitle)
             status?.let { (text, color) -> Text(text, color = color, style = MaterialTheme.typography.bodySmall) }
         }
         if (onClick != null) {

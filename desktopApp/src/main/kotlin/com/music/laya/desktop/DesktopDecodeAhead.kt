@@ -58,6 +58,18 @@ internal class DesktopDecodeAhead(
     var sampleCount: Int = 0
         private set
 
+    /** When the audio thread had to wait on the decoder, and for how long, in ms; newest last. */
+    private val stalls = ArrayDeque<Pair<Long, Long>>()
+
+    /**
+     * How long, in all, the audio thread waited on the decoder over the last [windowMs] — that is,
+     * how much silence a stream that cannot keep up with real time has caused lately.
+     */
+    fun stalledMsWithin(windowMs: Long): Long = lock.withLock {
+        val since = System.nanoTime() / 1_000_000 - windowMs
+        stalls.sumOf { (at, waited) -> if (at >= since) waited else 0L }
+    }
+
     private val worker = Thread(::decodeLoop, name).apply {
         isDaemon = true
         // Above the UI, below the audio thread itself.
@@ -73,6 +85,9 @@ internal class DesktopDecodeAhead(
             val waitedMs = (System.nanoTime() - waitedFrom) / 1_000_000
             if (started && waitedMs >= STARVED_LOG_MS) {
                 DesktopTrackLog.log("decode-ahead ran dry: the audio thread waited ${waitedMs}ms for the decoder")
+                val now = System.nanoTime() / 1_000_000
+                stalls.addLast(now to waitedMs)
+                while (stalls.size > MAX_STALLS_KEPT) stalls.removeFirst()
             }
         }
         val block = queue.removeFirstOrNull()
@@ -183,5 +198,7 @@ internal class DesktopDecodeAhead(
 
         /** Waits shorter than this are ordinary scheduling, not a network stall worth logging. */
         const val STARVED_LOG_MS = 20L
+
+        const val MAX_STALLS_KEPT = 256
     }
 }

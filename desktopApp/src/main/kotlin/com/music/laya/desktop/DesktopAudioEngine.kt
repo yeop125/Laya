@@ -135,6 +135,9 @@ class DesktopPlaybackEngine(
     @Volatile private var automixPhraseBars = 0
     @Volatile private var nextSong: Song? = null
 
+    /** What [prepareNext] last prepared [nextSong] for: its id, the quality and Automix. */
+    @Volatile private var preparedKey: Triple<String, String, Boolean>? = null
+
     /** [nextSong]'s downloaded file, when it has one, for its analysis. */
     @Volatile private var nextLocalStream: DesktopStream? = null
 
@@ -188,6 +191,16 @@ class DesktopPlaybackEngine(
          * leave the audio thread waiting on the network).
          */
         var dropDecodedSamples = 0L
+
+        /**
+         * The copy this one replaced mid-song (YouTube's, usually), kept so a lossless stream that
+         * cannot keep up with real time — through a slow WireGuard route, say — can hand back to it
+         * rather than play on in pieces; see [checkStarvation].
+         */
+        var fallback: DesktopStream? = null
+
+        /** [checkStarvation] has already asked to go back to [fallback]. */
+        var fallbackRequested = false
 
         /**
          * Where this (incoming) deck's decoder was moved ahead of its Automix entry, or -1. Seeking
@@ -280,6 +293,10 @@ class DesktopPlaybackEngine(
         nextResolveJob?.cancel()
         upgradeJob?.cancel()
         commands += Command.Flush
+        // The flush closes the incoming deck too: the next [prepareNext] opens it afresh even for
+        // the same track.
+        preparedKey = null
+        if (fellBackFor != song.videoId) fellBackFor = null
         searchingBetterFor = null
         incomingSearchingFor = null
         _state.value = DesktopPlaybackState(song = song, volume = volume, isLoading = true)
@@ -400,6 +417,11 @@ class DesktopPlaybackEngine(
         if (better == null) return false
         val current = _state.value
         if (current.song?.videoId != song.videoId) return true
+        // Gone back to the lighter copy because this one could not keep up: not again this song.
+        if (fellBackFor == song.videoId) return true
+        // This copy is already playing, or already on its way in from another search.
+        if (this.current?.let { it.song.videoId == song.videoId && it.stream.url == better.url } == true) return true
+        if (swappingIn == song.videoId to better.url) return true
         if (!DesktopMusicSources.worthSwapping(better.format, current.streamFormat)) {
             DesktopTrackLog.log(
                 "keeping '${song.title}' on what is playing — " +
@@ -416,10 +438,17 @@ class DesktopPlaybackEngine(
     }
 
     /** Re-opens the current track on a different stream, carrying the playhead over. */
-    private fun swapStream(song: Song, stream: DesktopStream, positionMs: Long) {
+    private fun swapStream(song: Song, stream: DesktopStream, positionMs: Long, isFallback: Boolean = false) {
+        val marker = song.videoId to stream.url
+        swappingIn = marker
+        // What to go back to should this copy not keep up: the one playing now, or the one it
+        // itself replaced.
+        val replacing = current?.takeIf { it.song.videoId == song.videoId }
+        val fallback = if (isFallback) null else replacing?.let { it.fallback ?: it.stream }
         scope.launch {
-            openTrack(song, stream, positionMs).fold(
+            try { openTrack(song, stream, positionMs).fold(
                 onSuccess = { track ->
+                    track.fallback = fallback?.takeIf { it.url != stream.url }
                     val latest = _state.value
                     if (latest.song?.videoId != song.videoId) {
                         track.decoder.close()
@@ -465,8 +494,39 @@ class DesktopPlaybackEngine(
                         error = "Could not switch version: ${failure.message ?: "that copy would not open"}",
                     ) }
                 },
-            )
+            ) } finally {
+                if (swappingIn == marker) swappingIn = null
+            }
         }
+    }
+
+    /** The song and copy [swapStream] is opening, so a second search does not open it again. */
+    @Volatile private var swappingIn: Pair<String, String>? = null
+
+    /** The song whose lossless copy could not keep up, and went back to the copy it replaced. */
+    @Volatile private var fellBackFor: String? = null
+
+    /**
+     * Called on the audio thread after each block of the playing track: a copy that has kept the
+     * audio thread waiting for [STARVATION_FALLBACK_MS] within [STARVATION_WINDOW_MS] is not
+     * keeping up with real time, and the copy it replaced is opened in its place at the playhead.
+     */
+    private fun checkStarvation(track: Track) {
+        if (track !== current || track.fallbackRequested) return
+        val fallback = track.fallback ?: return
+        val stalled = track.decoder.stalledMsWithin(STARVATION_WINDOW_MS)
+        if (stalled < STARVATION_FALLBACK_MS) return
+        track.fallbackRequested = true
+        val song = track.song
+        DesktopTrackLog.log(
+            "'${song.title}': ${track.stream.format.summary.ifBlank { "this copy" }} from " +
+                "${DesktopMusicSources.sourceNameFor(track.stream)} is not keeping up " +
+                "(${stalled}ms of waiting in ${STARVATION_WINDOW_MS / 1_000}s); going back to " +
+                DesktopMusicSources.sourceNameFor(fallback),
+        )
+        fellBackFor = song.videoId
+        upgradeJob?.cancel()
+        swapStream(song, fallback, _state.value.positionMs, isFallback = true)
     }
 
     /** Whether [swapVersion] is finding and opening the other cut. */
@@ -642,10 +702,20 @@ class DesktopPlaybackEngine(
                 return
             }
         }
+        // The app asks again whenever anything it watches changes — autoplay appending to the
+        // queue, above all — usually for the very track already prepared. Starting over then
+        // resolved it a second time and opened a second stream for it, and both searches went on
+        // to upgrade it: two lossless downloads of the same song at once, through a route that
+        // could barely carry one, and the track starved mid-song.
+        val key = song?.let { Triple(it.videoId, audioQuality, automixEnabled) }
+        if (song != null && key == preparedKey && nextSong?.videoId == song.videoId && transitionSecondsFor(song) > 0) {
+            return
+        }
         nextResolveJob?.cancel()
         clearUpcoming()
         if (song == null || transitionSecondsFor(song) == 0) return
         nextSong = song
+        preparedKey = key
         // A download plays from its file, here as in [loadInternal] — never from whichever source
         // would have answered for it.
         val local = DesktopDownloadManager.savedFile(song)?.toAbsolutePath()?.toString()?.let { DesktopStream(it) }
@@ -739,7 +809,10 @@ class DesktopPlaybackEngine(
             // Not heard yet: the incoming deck itself is replaced, with nothing to interrupt.
             if (upcoming?.song?.videoId == song.videoId && fadeRemaining <= 0 && !displaySwitched) {
                 openTrack(song, better, startAtMs = 0).fold(
-                    onSuccess = { commands += Command.ReplaceUpcoming(it) },
+                    onSuccess = {
+                        it.fallback = opened
+                        commands += Command.ReplaceUpcoming(it)
+                    },
                     onFailure = { settleIncomingSearch(song) },
                 )
                 return@launch
@@ -1284,6 +1357,7 @@ class DesktopPlaybackEngine(
      */
     private fun readSource(track: Track): FloatArray? {
         var block = track.decoder.readSamples() ?: return null
+        checkStarvation(track)
         var count = track.decoder.sampleCount
         while (track.dropDecodedSamples > 0) {
             if (track.dropDecodedSamples >= count) {
@@ -2301,6 +2375,10 @@ class DesktopPlaybackEngine(
 
         /** Decoded ahead before a mid-song swap is handed to the audio thread. */
         private const val SWAP_PREBUFFER_SECONDS = 1
+
+        /** How much waiting on the decoder, within [STARVATION_WINDOW_MS], sends a copy back. */
+        private const val STARVATION_FALLBACK_MS = 1_500L
+        private const val STARVATION_WINDOW_MS = 20_000L
 
         /** How far ahead of the playhead a mid-song swap opens the new rendition. */
         private const val SWAP_LEAD_MS = 4_000L

@@ -13,7 +13,16 @@ internal object DesktopTrackMatcher {
         val words: List<String>,
         val core: String,
         val versions: Set<String>,
-    )
+        /**
+         * A bracketed aside in the other script from the title — `색안경 (STEREOTYPE)`, or
+         * `Stereotype (색안경)` — which is the same song's name as a catalogue may file it.
+         */
+        val alternates: List<List<String>> = emptyList(),
+    ) {
+        /** Every name the title goes by, each as one run of letters. */
+        val cores: Set<String>
+            get() = (listOf(core) + alternates.map { it.joinToString("") }).filter { it.isNotEmpty() }.toSet()
+    }
 
     fun best(candidates: List<Song>, target: Song): Song? = ranked(candidates, target).firstOrNull()
 
@@ -32,10 +41,16 @@ internal object DesktopTrackMatcher {
 
     /** What to ask a catalogue for, in the order to ask it. */
     fun queries(target: Song): List<String> {
-        val title = searchableTitle(target.title, target.artist)
-        if (title.isBlank()) return emptyList()
+        val parts = parseTitle(target.title, target.artist)
+        val title = (parts.words + parts.versions).joinToString(" ")
         val artist = primaryArtist(target.artist)
-        return if (artist.isBlank()) listOf(title) else listOf("$title $artist", title)
+        // The title as given, then each name it also goes by: a K-pop title is often the Korean
+        // name with the English one in brackets, and a catalogue may hold either.
+        val titles = (listOf(title) + parts.alternates.map { (it + parts.versions).joinToString(" ") })
+            .filter { it.isNotBlank() }
+            .distinct()
+        return titles.flatMap { name -> if (artist.isBlank()) listOf(name) else listOf("$name $artist", name) }
+            .distinct()
     }
 
     /** The title with the packaging taken off, version markers kept. */
@@ -44,13 +59,15 @@ internal object DesktopTrackMatcher {
 
     /** The first credited artist — who a catalogue is most likely to file the track under. */
     internal fun primaryArtist(artist: String): String =
-        artist.lowercase(Locale.ROOT).split(ARTIST_SEPARATOR).firstOrNull()?.trim().orEmpty()
+        // "STAYC(스테이씨)": the name before the bracket, which is the one a catalogue files.
+        artist.lowercase(Locale.ROOT).split(ARTIST_SEPARATOR).firstOrNull()
+            ?.replace(BRACKETED, " ")?.substringBefore('(')?.trim()?.replace(Regex("""\s+"""), " ").orEmpty()
 
     private fun score(candidate: Song, target: Song): Int? {
         val wanted = parseTitle(target.title, target.artist)
         val got = parseTitle(candidate.title, candidate.artist)
-        if (wanted.core.isEmpty() || got.core.isEmpty()) return null
-        if (wanted.core != got.core) return null
+        if (wanted.cores.isEmpty() || got.cores.isEmpty()) return null
+        if (wanted.cores.none { it in got.cores }) return null
         // Direction matters both ways round: asking for the album cut must not land on the live
         // take, and asking for the live take must not land on the album cut.
         if (wanted.versions != got.versions) return null
@@ -82,14 +99,15 @@ internal object DesktopTrackMatcher {
     /** A title split into its core words and the qualifiers around them. */
     internal fun parseTitle(raw: String, artist: String = ""): TitleParts {
         val versions = sortedSetOf<String>()
-        var text = raw.lowercase(Locale.ROOT).replace("&", " and ")
+        val asides = mutableListOf<List<String>>()
+        var text = fold(raw).replace("&", " and ")
 
         // Bracketed asides, innermost first: (From "Awarapan 2"), [Official Audio], (Live at
         // Wembley).
         repeat(BRACKET_PASSES) {
             if (!BRACKETED.containsMatchIn(text)) return@repeat
             text = BRACKETED.replace(text) { match ->
-                classify(match.groupValues[1], versions)
+                classify(match.groupValues[1], versions)?.let(asides::add)
                 " "
             }
         }
@@ -122,25 +140,47 @@ internal object DesktopTrackMatcher {
         while (words.size > 1 && words.last() in TRAILING_NOISE) {
             words = words.dropLast(1)
         }
-        return TitleParts(words = words, core = words.joinToString(""), versions = versions)
+        // An aside counts as another name only in the other script from the title: brackets in
+        // the same script are a subtitle or a credit, not a translation.
+        val titleIsLatin = words.joinToString("").isLatin()
+        val alternates = asides.filter { it.joinToString("").isLatin() != titleIsLatin }
+        return TitleParts(words = words, core = words.joinToString(""), versions = versions, alternates = alternates)
     }
 
-    /** Files one dropped segment under [versions], or discards it. */
-    private fun classify(segment: String, versions: MutableSet<String>) {
+    /**
+     * Files one dropped segment under [versions], or discards it. Returns its words when it was
+     * neither packaging nor a version marker: an aside that may be another name for the title.
+     */
+    private fun classify(segment: String, versions: MutableSet<String>): List<String>? {
         val words = segment.split(WORD_SEPARATOR)
             .map { it.replace(NON_ALNUM, "") }
             .filter { it.isNotEmpty() }
-        if (words.isEmpty()) return
-        if (words.joinToString("") in NEUTRAL_SEGMENTS) return
+        if (words.isEmpty()) return null
+        if (words.joinToString("") in NEUTRAL_SEGMENTS) return null
         val marks = words.filter { it in VERSION_WORDS }
-        if (marks.isNotEmpty()) versions += marks
+        if (marks.isNotEmpty()) {
+            versions += marks
+            return null
+        }
+        return words
     }
+
+    /**
+     * Lower case, accents folded (Beyoncé and Beyonce are one name), every script kept: Hangul,
+     * kana and the rest are letters too, and dropping them left a Korean title with no name at all.
+     */
+    private fun fold(text: String): String {
+        val decomposed = java.text.Normalizer.normalize(text.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+        return java.text.Normalizer.normalize(decomposed.replace(MARKS, ""), java.text.Normalizer.Form.NFC)
+    }
+
+    private fun String.isLatin(): Boolean = all { it.code < 0x250 }
 
     private fun isArtistName(text: String, artist: String): Boolean {
         if (artist.isBlank()) return false
         val words = text.split(WORD_SEPARATOR).map { it.replace(NON_ALNUM, "") }.filter { it.isNotEmpty() }
         if (words.isEmpty()) return false
-        val credited = artist.lowercase(Locale.ROOT).split(WORD_SEPARATOR)
+        val credited = fold(artist).split(WORD_SEPARATOR)
             .map { it.replace(NON_ALNUM, "") }
             .filter { it.isNotEmpty() }
             .toSet()
@@ -148,9 +188,11 @@ internal object DesktopTrackMatcher {
     }
 
     private fun artistNames(value: String): Set<List<String>> {
-        val normalized = value.lowercase(Locale.ROOT).trim()
+        val normalized = fold(value).trim()
         if (normalized.isUnknownArtist()) return emptySet()
         return normalized
+            // "STAYC(스테이씨)", "IVE (아이브)": the bracketed name is the same act's other name.
+            .replace('(', ',').replace(')', ',').replace('[', ',').replace(']', ',')
             .split(ARTIST_SEPARATOR)
             .map { name ->
                 name.split(WORD_SEPARATOR)
@@ -177,7 +219,8 @@ internal object DesktopTrackMatcher {
     private const val DASH_PASSES = 3
 
     private val WORD_SEPARATOR = Regex("""[\s.·]+""")
-    private val NON_ALNUM = Regex("""[^a-z0-9]""")
+    private val NON_ALNUM = Regex("""[^\p{L}\p{N}]""")
+    private val MARKS = Regex("""\p{Mn}+""")
     private val BRACKETED = Regex("""[(\[]([^()\[\]]*)[)\]]""")
     private val DASH = Regex("""\s+[-–—|]+\s+""")
     private val FEATURING = Regex("""\b(feat|ft|featuring|with)\b.*""")

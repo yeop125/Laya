@@ -816,6 +816,12 @@ fun LayaDesktopApp() {
     }
     var audioQuality by remember { mutableStateOf(persistence.audioQuality()) }
     var sourceConfigs by remember { mutableStateOf(persistence.sourceConfigs()) }
+    // A lost Tidal/Qobuz session, waiting for the listener to verify it again or put it off.
+    var lostLossless by remember { mutableStateOf<DesktopSourceKind?>(null) }
+    var reverifying by remember { mutableStateOf(false) }
+    var reverifyError by remember { mutableStateOf<String?>(null) }
+    var reverifyJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val reverifyScope = rememberCoroutineScope()
     // A lost Tidal/Qobuz session switches its source off at once; the notice waits for Lossless quality (shared rule).
     LaunchedEffect(Unit) {
         com.music.laya.data.sources.LosslessSource.watchExpiry(
@@ -833,13 +839,71 @@ fun LayaDesktopApp() {
                 }
             },
         ) { provider ->
-            DesktopPlayerHost.showMessage(
-                DesktopStrings.format(
-                    "lossless_verify_expired_notice", provider.label,
-                    fallback = "${provider.label} verification expired. Turn it on again in Sources to keep lossless.",
-                ),
-            )
+            // A dialog that stays until answered, with the way back on it: the passing message
+            // this used to be went by unnoticed, and the source stayed off on YouTube quality.
+            lostLossless = if (provider == DesktopLossless.provider(DesktopSourceKind.QOBUZ)) DesktopSourceKind.QOBUZ else DesktopSourceKind.TIDAL
         }
+    }
+    lostLossless?.let { kind ->
+        val label = kind.label
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(DesktopStrings.format("d_lossless_lost_title", label, fallback = "$label needs verifying again")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (reverifying) {
+                            DesktopStrings["lossless_verify_browser_hint", "Complete the Cloudflare check in your browser. Laya finishes by itself."]
+                        } else {
+                            DesktopStrings.format(
+                                "d_lossless_lost_text", label,
+                                fallback = "$label asked for its check again, so it was switched off. Until it is verified, songs play from YouTube.",
+                            )
+                        },
+                        color = DesktopSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    reverifyError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                if (!reverifying) {
+                    TextButton(onClick = {
+                        reverifying = true
+                        reverifyError = null
+                        reverifyJob = reverifyScope.launch {
+                            DesktopLossless.provider(kind).session.forget()
+                            runCatching { DesktopLossless.verify(kind) }
+                                .onSuccess {
+                                    if (DesktopLossless.verified(kind)) {
+                                        val current = persistence.sourceConfigs()
+                                        persistence.saveSourceConfigs(current.map { if (it.kind == kind) it.copy(enabled = true) else it })
+                                        sourceConfigs = persistence.sourceConfigs()
+                                        DesktopModuleSource.reload()
+                                        lostLossless = null
+                                    }
+                                    reverifying = false
+                                }
+                                .onFailure {
+                                    reverifying = false
+                                    if (it !is kotlinx.coroutines.CancellationException) {
+                                        DesktopTrackLog.log("$label: verification failed: ${it.message}")
+                                        reverifyError = it.message ?: DesktopStrings["lossless_verify_failed", "Verification failed"]
+                                    }
+                                }
+                        }
+                    }) { Text(DesktopStrings["d_lossless_verify_again", "Verify again"]) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    reverifyJob?.cancel()
+                    reverifying = false
+                    reverifyError = null
+                    lostLossless = null
+                }) { Text(DesktopStrings["d_lossless_later", "Later"]) }
+            },
+        )
     }
     var sourceStatus by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val youtubeSourceEnabled = sourceConfigs.any {

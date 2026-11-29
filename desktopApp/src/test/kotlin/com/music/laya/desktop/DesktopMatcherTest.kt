@@ -16,6 +16,43 @@ class DesktopMatcherTest {
         thumbnailUrl = null,
     )
 
+    private val koreanTitle = Song(
+        videoId = "stayc",
+        title = "색안경 (STEREOTYPE)",
+        artist = "STAYC(스테이씨)",
+        thumbnailUrl = null,
+        durationText = "3:12",
+    )
+
+    @Test
+    fun aKoreanTitleIsAskedForByBothItsNames() {
+        // Once nothing at all: every Hangul letter was dropped and the English name in brackets
+        // was thrown away as packaging.
+        val queries = DesktopTrackMatcher.queries(koreanTitle)
+        assertEquals(listOf("색안경 stayc", "색안경", "stereotype stayc", "stereotype"), queries)
+    }
+
+    @Test
+    fun aKoreanTitleMatchesTheCatalogueEntryUnderItsEnglishName() {
+        val tidal = Song(videoId = "lossless:tidal:1", title = "STEREOTYPE", artist = "STAYC", thumbnailUrl = null, durationText = "3:11")
+        assertNotNull(DesktopTrackMatcher.best(listOf(tidal), koreanTitle))
+        val hangul = Song(videoId = "lossless:tidal:2", title = "색안경", artist = "스테이씨", thumbnailUrl = null, durationText = "3:12")
+        assertNotNull(DesktopTrackMatcher.best(listOf(hangul), koreanTitle))
+    }
+
+    @Test
+    fun anotherSongIsNotTakenForAKoreanTitle() {
+        val other = Song(videoId = "lossless:tidal:3", title = "ASAP", artist = "STAYC", thumbnailUrl = null, durationText = "3:12")
+        assertNull(DesktopTrackMatcher.best(listOf(other), koreanTitle))
+    }
+
+    @Test
+    fun accentsStillFoldIntoThePlainLetters() {
+        val target = Song(videoId = "b", title = "Déjà Vu", artist = "Beyoncé", thumbnailUrl = null, durationText = "4:00")
+        val plain = Song(videoId = "c", title = "Deja Vu", artist = "Beyonce", thumbnailUrl = null, durationText = "4:00")
+        assertNotNull(DesktopTrackMatcher.best(listOf(plain), target))
+    }
+
     @Test
     fun aCatalogueIsAskedForTheTitleWithoutItsPackaging() {
         val queries = DesktopTrackMatcher.queries(youtubeRow)

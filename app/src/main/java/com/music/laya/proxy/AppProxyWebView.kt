@@ -15,6 +15,8 @@ import kotlin.coroutines.resume
 object AppProxyWebView {
     suspend fun prepare(context: Context): Boolean {
         val route = Http.configuredRoute // process-frozen route, not unsaved editor state
+        if (AppProxyStore.scope(context) != Http.proxyScope) return false
+        if (Http.proxyScope == com.music.laya.data.AppProxyScope.OFF) return true
         val saved = AppProxyStore.read(context)
         // Importing a .conf or switching modes during onboarding updates
         // preferences but DOES NOT reconfigure OkHttp/native/WebView until

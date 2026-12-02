@@ -96,7 +96,10 @@ class AppProxySettingsActivity : AppCompatActivity() {
                             }
                         }
                         if (kind == AppProxyKind.WIREGUARD_LOCAL && !WireGuardProfileStore.hasProfile(this@AppProxySettingsActivity)) error = true
-                        else runCatching { route.validated(); AppProxyStore.save(this@AppProxySettingsActivity, route) }
+                        else runCatching { route.validated(); AppProxyStore.save(this@AppProxySettingsActivity, route)
+                            AppProxyStore.saveScope(this@AppProxySettingsActivity,
+                                if (kind == AppProxyKind.DIRECT) com.music.laya.data.AppProxyScope.OFF
+                                else AppProxyStore.scope(this@AppProxySettingsActivity).takeUnless { it == com.music.laya.data.AppProxyScope.OFF } ?: com.music.laya.data.AppProxyScope.ALL) }
                             .onSuccess { restart = true }.onFailure { error = true }
                     }, modifier = Modifier.fillMaxWidth().padding(24.dp).height(56.dp)) { Text(androidText("저장하고 다시 열기", "Save and reopen")) }
                 }

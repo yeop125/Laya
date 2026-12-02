@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.music.laya.releaseprobe">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+  <application android:label="Laya release verification" android:debuggable="true" />
+  <instrumentation android:name="com.music.laya.releaseprobe.ReleaseSmoke" android:targetPackage="com.music.laya.releaseprobe" />
+</manifest>

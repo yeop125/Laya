@@ -3,6 +3,7 @@ package com.music.laya.data.sources
 import com.music.laya.data.TrackLog
 import com.music.laya.data.model.Song
 import com.music.laya.data.sources.lossless.LosslessProvider
+import com.music.laya.data.sources.lossless.LosslessStore
 import com.music.laya.data.sources.lossless.VerificationRequired
 import kotlinx.coroutines.CoroutineScope
 import com.music.laya.data.settings.AppSettings
@@ -96,11 +97,49 @@ class LosslessSource(
         private fun switchOffInRegistry(provider: LosslessProvider): Boolean {
             val on = SourceRegistry.configs.value.filter { it.kind == kindOf(provider) && it.enabled }
             on.forEach { SourceRegistry.setEnabled(it.id, false) }
+            // Remembered, so the app can offer the check again at its next start and switch them back on (#72).
+            if (on.isNotEmpty()) savePendingReverify(pendingReverify() + on.map { it.id })
             return on.isNotEmpty()
         }
 
+        private const val REVERIFY_KEY = "lossless_reverify_pending"
+
+        /** Source rows a lost session switched off, to verify again and switch back on. */
+        fun pendingReverify(): Set<String> =
+            LosslessStore.read(REVERIFY_KEY)?.split(',')?.filter(String::isNotBlank)?.toSet().orEmpty()
+
+        private fun savePendingReverify(ids: Set<String>) {
+            LosslessStore.write(REVERIFY_KEY, ids.takeIf { it.isNotEmpty() }?.joinToString(","))
+        }
+
+        /**
+         * The next switched-off row to verify again, with its provider; null when none is waiting. A row whose
+         * provider is verified already (renewed meanwhile, or verified by hand) is switched back on here at once,
+         * and one that no longer exists is forgotten.
+         */
+        fun nextReverify(): Pair<LosslessProvider, String>? {
+            val pending = pendingReverify()
+            if (pending.isEmpty()) return null
+            val rows = SourceRegistry.configs.value.filter { it.id in pending && it.kind.isLossless }
+            savePendingReverify(rows.map { it.id }.toSet())
+            for (row in rows) {
+                val provider = providerFor(row.kind)
+                if (provider.session.verified.value) {
+                    SourceRegistry.setEnabled(row.id, true)
+                    savePendingReverify(pendingReverify() - row.id)
+                } else return provider to row.id
+            }
+            return null
+        }
+
+        /** The check for [configId] closed: switched back on when it verified, and not asked again either way. */
+        fun reverifyFinished(configId: String, verified: Boolean) {
+            if (verified) SourceRegistry.setEnabled(configId, true)
+            savePendingReverify(pendingReverify() - configId)
+        }
+
         /** How often a held session's end date is compared with the clock. */
-        const val CHECK_EVERY_MS = 60_000L
+        const val CHECK_EVERY_MS = 5 * 60_000L
 
         /**
          * A lost session ([com.music.laya.data.sources.lossless.ZarzSession.lost]) switches its source off at once,
@@ -119,9 +158,20 @@ class LosslessSource(
             LosslessProvider.all.forEach { provider ->
                 val owed = MutableStateFlow(false)
                 scope.launch { lossesOf(provider).collect { if (switchOff(provider)) owed.value = true } }
+                // Belt and braces for the report above, which fires once: a session already gone
+                // before this run (cleared in an earlier one, the switch left on) is never reported
+                // again, and the row sat "on" with nothing behind it. No session, no switch — at
+                // startup and whenever it drops. Silent: the notice stays with a real loss. Turning
+                // the switch on by hand doesn't change [verified], so it doesn't fight the verify flow.
+                // Not for a loss happening now ([ZarzSession.expired]): that one is the collector above's to switch
+                // off, as it owes the notice only for a switch it turned off itself, and this one used to get there
+                // first — every session lost while the app ran went off without a word.
+                scope.launch {
+                    provider.session.verified.collect { if (!it && !provider.session.expired.value) switchOff(provider) }
+                }
                 scope.launch {
                     while (true) {
-                        provider.session.check()
+                        provider.session.renewOrCheck()
                         delay(CHECK_EVERY_MS)
                     }
                 }

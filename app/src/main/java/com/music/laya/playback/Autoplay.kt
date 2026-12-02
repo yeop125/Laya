@@ -1,5 +1,10 @@
 package com.music.laya.playback
 
+import com.music.laya.data.innertube.RegularYouTube
+import com.music.laya.data.AppProxyScope
+import com.music.laya.data.Http
+import com.music.laya.data.settings.IosCustomization
+import kotlinx.coroutines.withTimeoutOrNull
 import com.music.laya.data.YtMusicRepository
 import com.music.laya.data.listentogether.ListenTogether
 import com.music.laya.data.model.QueueTier
@@ -81,10 +86,22 @@ suspend fun loadAutoplayTracks(
     seedSong: Song,
     limit: Int = MAX_QUEUED_AUTOPLAY,
 ): Result<List<Song>> {
-    val seed = youtubeSeedFor(seedSong) ?: return Result.success(emptyList())
-    // A music video plays on with music videos, as YouTube Music does.
+    val regular = !ListenTogether.state.value.inParty && (seedSong.isRegularYouTube || IosCustomization.playbackMode.value.usesRegularYouTube)
+    val moduleTrack = com.music.laya.data.sources.SourceRegistry.parseTrackKey(seedSong.videoId) != null
+    suspend fun publicMix() = withTimeoutOrNull(6_000) { RegularYouTube.autoplay(seedSong) }.orEmpty()
+    val seed = if (!regular || moduleTrack || Http.proxyScope == AppProxyScope.LISTS_ONLY) youtubeSeedFor(seedSong) else seedSong.videoId
     val videos = seedSong.isVideo && seed == seedSong.videoId
-    val related = YtMusicRepository.radio(seed).getOrElse { return Result.failure(it) }
+    val related = try {
+        when {
+            !regular || moduleTrack -> seed?.let { YtMusicRepository.radio(it).getOrThrow() }.orEmpty()
+            Http.proxyScope == AppProxyScope.LISTS_ONLY -> seed?.let { YtMusicRepository.radio(it).getOrNull() }.orEmpty().ifEmpty { publicMix() }
+            else -> publicMix()
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        return Result.failure(failure)
+    }
     val extra = QueueBuilder.extend(existing, related, limit, preferVideos = videos)
     if (extra.isEmpty()) return Result.success(emptyList())
 

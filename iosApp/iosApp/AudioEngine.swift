@@ -83,6 +83,10 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
 
     override init() {
         super.init()
+        // AirPlay as audio from this iPhone, never as a URL the receiver fetches itself (#26). With external playback
+        // on, an Apple TV or a Mac is handed the item to load on its own, and ours come through a resource loader or
+        // this phone's proxy that it cannot reach, so it sat loading; a HomePod only ever takes the audio, and played.
+        for deck in [player, idle] { deck.allowsExternalPlayback = false }
         configureSession()
         observeDeck(player)
         observeDeck(idle)
@@ -246,7 +250,23 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
     /// Kotlin calls from its IO threads as well as main, and a deck's queue and the fade state below are main-only.
     /// Every call goes through main's FIFO, so their order is kept.
     private func onMain(_ body: @escaping () -> Void) {
-        if Thread.isMainThread { body() } else { DispatchQueue.main.async(execute: body) }
+        let run: () -> Void = { [self] in
+            // While the playing track's item is built off main, later calls wait for it, so their order still holds.
+            if heldCalls != nil { heldCalls?.append(body) } else { body() }
+        }
+        if Thread.isMainThread { run() } else { DispatchQueue.main.async(execute: run) }
+    }
+
+    /// Calls that arrived while the playing track's item was being built off main; nil when none is.
+    private var heldCalls: [() -> Void]?
+    /// Bumped by every play and stop: a build that finishes under another generation is dropped.
+    private var playGeneration = 0
+
+    /// Runs [calls] in order, holding again any that follow a play they contain.
+    private func release(_ calls: [() -> Void]) {
+        for call in calls {
+            if heldCalls != nil { heldCalls?.append(call) } else { call() }
+        }
     }
 
     func setListener(listener: AudioEngineListener?) {
@@ -271,13 +291,44 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
         lap("stop")
         IosDsp.shared.reset()
         setSkipping(false)
-        guard let item = makeItem(url: url, headers: headers, mimeType: mimeType,
-                                  contentLength: contentLength, chunkBytes: chunkBytes) else {
+        // Built off main, as the next track already is (materializeNextIfDue): creating the item took 11.8 s on a slow
+        // connection with main blocked the whole time, the app frozen. Calls meanwhile are held (onMain), and a stop
+        // meanwhile drops the result.
+        playGeneration &+= 1
+        let generation = playGeneration
+        heldCalls = heldCalls ?? []
+        // The opening range through the app proxy gets short time limits (ChunkedResourceLoader.proxyOpeningTimeouts).
+        let fastProxyOpening = YTMUWGActiveThisLaunch()
+        Self.assetQueue.async { [weak self] in
+            let built = Self.build(url: url, headers: headers, mimeType: mimeType, contentLength: contentLength,
+                                   chunkBytes: chunkBytes, fastProxyOpening: fastProxyOpening)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let held = self.heldCalls ?? []
+                self.heldCalls = nil
+                if self.playGeneration == generation {
+                    lap("make item (off main)")
+                    self.startBuilt(built, fileDurationMs: fileDurationMs, asked: asked, stages: stages, mark: mark)
+                } else {
+                    built?.loader?.cancelAll() // stopped, or another track asked for, while it was built
+                }
+                self.release(held)
+            }
+        }
+    }
+
+    private func startBuilt(_ built: Built?, fileDurationMs: Int64, asked: CFTimeInterval,
+                            stages: [(String, CFTimeInterval)], mark: CFTimeInterval) {
+        var stages = stages
+        var mark = mark
+        func lap(_ name: String) { let now = CACurrentMediaTime(); stages.append((name, now - mark)); mark = now }
+        guard let built else {
             listener?.onError(message: "Bad stream URL", httpStatus: 0)
             return
         }
+        let item = adopt(built)
         readFileDuration(for: item, savedMs: fileDurationMs)
-        lap("make item")
+        lap("adopt")
         activateSession()
         lap("audio session")
         becomeCurrent(item)
@@ -484,6 +535,7 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
     }
 
     func stop() {
+        playGeneration &+= 1 // a track still being built is not started
         cancelSwap(resume: false)
         pendingNext = nil
         cancelNextPreparation()
@@ -728,6 +780,12 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
         return [proxy] + TidalHlsServer.shared.diagnostics(for: url)
     }
 
+    func setCacheLimit(bytes: Int64) { StreamCache.shared.setCap(bytes) }
+    func clearCache() {
+        StreamCache.shared.clear()
+        HlsAssembly.clearAll()
+    }
+
     /// The app's own level ("In-app volume"): each deck's volume is this times its own swap fade. Crossfades run in the taps.
     private var appGain: Float = 1
 
@@ -758,7 +816,7 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
 
     /// An item for [url] and the loader serving it, touching no engine state: safe on any thread.
     private static func build(url: String, headers: [String: String], mimeType: String,
-                              contentLength: Int64, chunkBytes: Int64) -> Built? {
+                              contentLength: Int64, chunkBytes: Int64, fastProxyOpening: Bool = false) -> Built? {
         guard let source = URL(string: url) else { return nil }
         if TidalHlsServer.shared.owns(source) {
             let item = AVPlayerItem(url: source)
@@ -778,7 +836,8 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
             headers: headers,
             mimeType: mimeType,
             knownLength: contentLength > 0 ? contentLength : nil,
-            chunkBytes: max(64 * 1024, chunkBytes)
+            chunkBytes: max(64 * 1024, chunkBytes),
+            fastProxyOpening: fastProxyOpening
         )
         // A FLAC already fetched whole (a replay) is precise from the start; one still downloading is reopened later.
         loader.precise = StreamCache.shared.isCompleteFlac(source)
@@ -794,14 +853,6 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
         prepare(built.item)
         if let loader = built.loader { adopt(loader, for: built.item) }
         return built.item
-    }
-
-    /// Built and adopted at once, on main: the track asked for now (play, a source swap), where nothing is gained by
-    /// waiting a hop. The next track, prepared ahead, goes through [build] off main instead (materializeNextIfDue).
-    private func makeItem(url: String, headers: [String: String], mimeType: String,
-                          contentLength: Int64, chunkBytes: Int64) -> AVPlayerItem? {
-        Self.build(url: url, headers: headers, mimeType: mimeType, contentLength: contentLength, chunkBytes: chunkBytes)
-            .map { adopt($0) }
     }
 
     /// The precise copy of the playing item while it takes over (see reopenPrecise).
@@ -1165,7 +1216,11 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
     private var swapObservation: NSKeyValueObservation?
     /** A swap asked for while the playing copy was still opening, waiting on that copy's status (see swapOnMain). */
     private var deferredSwap: NSKeyValueObservation?
+    private var preparingSwap = false
     private var swapGen = 0
+    private static let swapAssetQueue = DispatchQueue(label: "laya.swap-asset", qos: .userInitiated)
+    private static let swapBuildTimeout: TimeInterval = 4
+    private static let swapReadyTimeout: TimeInterval = 8
 
     /// Replaces the playing track with another copy of it, at the same position, without stopping the audio: the copy
     /// loads and seeks on the idle deck while the old one keeps playing, starts on the clock at the moment the old one
@@ -1194,18 +1249,58 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
             }
             return nativeLog("AudioEngine: source swap waits for the playing copy to open")
         }
-        guard fade == nil, !parked, let old = currentItem, player.currentItem === old, old.status == .readyToPlay,
-              let item = makeItem(url: url, headers: headers, mimeType: mimeType, contentLength: contentLength, chunkBytes: chunkBytes)
+        guard fade == nil, !parked, let old = currentItem, player.currentItem === old, old.status == .readyToPlay
         else { return swapRefused("skipped") }
+        let gen = swapGen
+        preparingSwap = true
+        Self.swapAssetQueue.async { [weak self, weak old] in
+            let began = CACurrentMediaTime()
+            let built = Self.build(url: url, headers: headers, mimeType: mimeType,
+                                   contentLength: contentLength, chunkBytes: chunkBytes)
+            let elapsedMs = Int((CACurrentMediaTime() - began) * 1000)
+            DispatchQueue.main.async {
+                guard let self, gen == self.swapGen else {
+                    built?.loader?.cancelAll()
+                    return
+                }
+                self.preparingSwap = false
+                nativeLog("AudioEngine: source swap asset built in \(elapsedMs) ms off main")
+                guard let built, let old, self.currentItem === old, self.player.currentItem === old,
+                      old.status == .readyToPlay, self.fade == nil, !self.parked else {
+                    built?.loader?.cancelAll()
+                    return self.swapRefused("dropped during preparation; staying on the playing copy")
+                }
+                self.insertSwap(built, generation: gen)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.swapBuildTimeout) { [weak self] in
+            guard let self, self.swapGen == gen, self.preparingSwap else { return }
+            self.cancelSwap()
+            self.swapRefused("asset preparation timed out; staying on the playing copy", warn: true)
+        }
+    }
+
+    private func insertSwap(_ built: Built, generation gen: Int) {
+        let began = CACurrentMediaTime()
+        let item = adopt(built)
+        let adoptedAt = CACurrentMediaTime()
         clearNextOnMain() // Kotlin queues it again once the swap is in
         swapItem = item
-        swapGen += 1
-        let gen = swapGen
         let deck = idle
         deck.removeAllItems()
         deck.volume = 0
+        let clearedAt = CACurrentMediaTime()
         deck.insert(item, after: nil)
         deck.pause()
+        let elapsedMs = Int((CACurrentMediaTime() - began) * 1000)
+        let adoptMs = Int((adoptedAt - began) * 1000)
+        let clearMs = Int((clearedAt - adoptedAt) * 1000)
+        nativeLog("AudioEngine: source swap attached to idle deck in \(elapsedMs) ms (adopt \(adoptMs) ms, clear \(clearMs) ms)", warn: elapsedMs >= 500)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.swapReadyTimeout) { [weak self, weak item] in
+            guard let self, let item, gen == self.swapGen, item === self.swapItem else { return }
+            self.cancelSwap()
+            self.swapRefused("did not become ready to switch in time; staying on the playing copy", warn: true)
+        }
         swapObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, gen == self.swapGen else { return }
@@ -1308,9 +1403,10 @@ final class AVAudioEngineImpl: NSObject, AudioEngine {
     @discardableResult
     private func cancelSwap(resume: Bool = true) -> Bool {
         swapGen += 1
-        let wasDeferred = deferredSwap != nil
+        let wasPreparing = deferredSwap != nil || preparingSwap
         deferredSwap = nil
-        guard let item = swapItem else { return wasDeferred }
+        preparingSwap = false
+        guard let item = swapItem else { return wasPreparing }
         swapItem = nil
         swapObservation = nil
         idle.pause()

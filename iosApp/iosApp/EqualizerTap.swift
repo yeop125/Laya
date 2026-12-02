@@ -81,7 +81,17 @@ final class EqualizerTap {
         scratch?.deallocate()
     }
 
+    /// Set on a tap of an HLS item's track mix (iOS 27): its prepare and first block are logged, so a report shows
+    /// whether the stream's audio really reached the chain.
+    var mixTap = false
+    private var loggedFirstBlock = false
+
     func prepare(_ format: AudioStreamBasicDescription, maxFrames: Int) {
+        if mixTap {
+            nativeLog("EqualizerTap: HLS mix tap prepared rate=\(Int(format.mSampleRate)) ch=\(format.mChannelsPerFrame) " +
+                "bits=\(format.mBitsPerChannel) float=\((format.mFormatFlags & kAudioFormatFlagIsFloat) != 0) " +
+                "interleaved=\((format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0) maxFrames=\(maxFrames)")
+        }
         sampleRate = Float(format.mSampleRate)
         channels = min(Int(format.mChannelsPerFrame), Self.maxChannels)
         isFloat = (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0 && format.mBitsPerChannel == 32
@@ -116,6 +126,10 @@ final class EqualizerTap {
     /// reads its progress off the first, the phase lock compares decks on the second.
     func process(_ buffers: UnsafeMutableAudioBufferListPointer, frames: Int, mediaSec: Double, hostSec: Double) {
         guard isFloat, frames > 0 else { return }
+        if mixTap && !loggedFirstBlock {
+            loggedFirstBlock = true
+            nativeLog("EqualizerTap: HLS mix tap processing frames=\(frames) media=\(mediaSec.isNaN ? "?" : String(format: "%.2f", mediaSec))s")
+        }
         let current = EqualizerTuning.dspKey == key
         if current && EqualizerTuning.skipSilence { listen(buffers, frames: frames) }
         // Android's order: karaoke and widening, then the equaliser, then reverb and the transition (fader and filters last).
@@ -261,8 +275,13 @@ final class EqualizerTap {
     }
 
     private static func install(on item: AVPlayerItem) {
-        guard item.audioMix == nil, let track = item.asset.tracks(withMediaType: .audio).first else { return }
+        guard item.audioMix == nil else { return }
+        // A file or progressive stream has its audio track; an HLS item (Tidal's loopback playlist) has none, and from
+        // iOS 27 its track mix can be tapped instead (AVAudioMixInputParametersTrackMixID).
+        let track = item.asset.tracks(withMediaType: .audio).first
+        if track == nil && !HlsMixTap.supported { return }
         let tap = EqualizerTap(key: UnsafeRawPointer(Unmanaged.passUnretained(item).toOpaque()))
+        tap.mixTap = track == nil
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: Unmanaged.passRetained(tap).toOpaque(),
@@ -284,11 +303,22 @@ final class EqualizerTap {
                              mediaSec: seconds, hostSec: CACurrentMediaTime())
             }
         )
-        guard let out = adopt(create(MTAudioProcessingTapCreate, &callbacks)) else {
+        let made: MTAudioProcessingTap? = track != nil
+            ? adopt(create(MTAudioProcessingTapCreate, &callbacks))
+            : HlsMixTap.create(&callbacks)
+        guard let out = made else {
             Unmanaged.passUnretained(tap).release()
+            if track == nil { nativeLog("EqualizerTap: HLS mix tap could not be created", warn: true) }
             return
         }
-        let parameters = AVMutableAudioMixInputParameters(track: track)
+        let parameters: AVMutableAudioMixInputParameters
+        if let track {
+            parameters = AVMutableAudioMixInputParameters(track: track)
+        } else {
+            parameters = AVMutableAudioMixInputParameters()
+            parameters.trackID = HlsMixTap.mixTrackID
+            nativeLog("EqualizerTap: HLS mix tap attached")
+        }
         parameters.audioTapProcessor = out
         let mix = AVMutableAudioMix()
         mix.inputParameters = [parameters]
@@ -308,3 +338,45 @@ private func create<T>(
 
 private func adopt(_ tap: Unmanaged<MTAudioProcessingTap>?) -> MTAudioProcessingTap? { tap?.takeRetainedValue() }
 private func adopt(_ tap: MTAudioProcessingTap?) -> MTAudioProcessingTap? { tap }
+
+/// iOS 27's tap on an HLS item's track mix. Looked up at run time so the project still builds with older SDKs
+/// (CI's Xcode 26): `AVAudioMixInputParametersTrackMixID` is 0, and the preferred-format tap creator is resolved by name.
+enum HlsMixTap {
+    /// `AVAudioMixInputParametersTrackMixID`.
+    static let mixTrackID: CMPersistentTrackID = 0
+
+    private typealias CreateWithPreferredFormat = @convention(c) (
+        CFAllocator?, UnsafePointer<MTAudioProcessingTapCallbacks>, MTAudioProcessingTapCreationFlags,
+        CMAudioFormatDescription?, UnsafeMutablePointer<UnsafeMutableRawPointer?>
+    ) -> OSStatus
+
+    private static let creator: CreateWithPreferredFormat? = {
+        guard #available(iOS 27.0, *) else { return nil }
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "MTAudioProcessingTapCreateWithPreferredFormat") else { return nil }
+        return unsafeBitCast(symbol, to: CreateWithPreferredFormat.self)
+    }()
+
+    static var supported: Bool { creator != nil }
+
+    /// A tap asking for the chain's own format, 32-bit float non-interleaved stereo at the output's rate; the prepare
+    /// callback still reads the format it really gets (Apple: the numeric type, interleaving and size may differ).
+    static func create(_ callbacks: UnsafePointer<MTAudioProcessingTapCallbacks>) -> MTAudioProcessingTap? {
+        guard let creator else { return nil }
+        let rate = AVAudioSession.sharedInstance().sampleRate
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: rate > 0 ? rate : 48_000,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
+            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+            mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0
+        )
+        var format: CMAudioFormatDescription?
+        guard CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
+                                             magicCookieSize: 0, magicCookie: nil, extensions: nil,
+                                             formatDescriptionOut: &format) == noErr else { return nil }
+        var out: UnsafeMutableRawPointer?
+        guard creator(kCFAllocatorDefault, callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, format, &out) == noErr,
+              let out else { return nil }
+        return Unmanaged<MTAudioProcessingTap>.fromOpaque(out).takeRetainedValue()
+    }
+}

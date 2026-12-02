@@ -1,6 +1,12 @@
 package com.music.laya.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -94,6 +100,33 @@ fun HomeLayoutScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
             )
+            // The pages above the feed (ported with the Speed Dial): on or off here, where the rest of Home is laid out.
+            val speedDial by AppSettings.homeSpeedDial.collectAsStateWithLifecycle()
+            val artistDial by AppSettings.homeArtistDial.collectAsStateWithLifecycle()
+            val leadLarge by AppSettings.homeLeadHero.collectAsStateWithLifecycle()
+            SettingsGroup(header = stringResource(Res.string.home_top_pages)) {
+                SettingsRow(
+                    title = stringResource(Res.string.settings_home_speed_dial),
+                    subtitle = stringResource(Res.string.settings_home_speed_dial_subtitle),
+                    onClick = { AppSettings.setHomeSpeedDial(!speedDial) },
+                    trailing = { Switch(checked = speedDial, onCheckedChange = AppSettings::setHomeSpeedDial, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary, checkedBorderColor = MaterialTheme.colorScheme.primary)) },
+                )
+                RowDivider()
+                SettingsRow(
+                    title = stringResource(Res.string.settings_home_artist_dial),
+                    subtitle = stringResource(Res.string.home_artist_dial_needs_speed_dial).takeUnless { speedDial },
+                    enabled = speedDial,
+                    onClick = { AppSettings.setHomeArtistDial(!artistDial) },
+                    trailing = { Switch(checked = artistDial && speedDial, onCheckedChange = AppSettings::setHomeArtistDial, enabled = speedDial, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary, checkedBorderColor = MaterialTheme.colorScheme.primary)) },
+                )
+                RowDivider()
+                SettingsRow(
+                    title = stringResource(Res.string.home_lead_large),
+                    subtitle = stringResource(Res.string.home_lead_large_subtitle),
+                    onClick = { AppSettings.setHomeLeadHero(!leadLarge) },
+                    trailing = { Switch(checked = leadLarge, onCheckedChange = AppSettings::setHomeLeadHero, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary, checkedBorderColor = MaterialTheme.colorScheme.primary)) },
+                )
+            }
             SettingsGroup(header = HomeSection.MY_PLAYLIST.english) {
                 SettingsRow(
                     title = stringResource(Res.string.home_select_playlists),
@@ -102,31 +135,68 @@ fun HomeLayoutScreen(
                 )
             }
         }
+        // The sections as one settings card, like the groups above it: same surface, insets, dividers and switches,
+        // with the grip in the icon's place. A row being dragged lifts as a card of its own.
+        item {
+            Text(
+                text = stringResource(Res.string.home_sections_order).uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = GROUP_INSET + 4.dp, end = GROUP_INSET, top = 26.dp, bottom = 8.dp),
+            )
+        }
         items(reorder.order, key = { it }) { id ->
             val section = known[id]
             val title = if (section != null) {
                 if (korean) section.korean else section.english
             } else observed[id]?.title?.let { localizeShelfTitle(it) } ?: id.removePrefix("feed:")
-            ListItem(
-                modifier = Modifier.reorderableRow(reorder, id),
-                headlineContent = { Text(title) },
-                // The grip leads, the switch trails: dragging is done at the left edge, away from the toggle.
-                leadingContent = {
+            val index = reorder.order.indexOf(id)
+            val first = index == 0
+            val last = index == reorder.order.lastIndex
+            val lifted = reorder.dragging == id
+            val corner = 14.dp
+            val shape = when {
+                lifted || (first && last) -> GroupShape
+                first -> RoundedCornerShape(topStart = corner, topEnd = corner)
+                last -> RoundedCornerShape(bottomStart = corner, bottomEnd = corner)
+                else -> RectangleShape
+            }
+            Column(
+                Modifier
+                    .reorderableRow(reorder, id)
+                    .padding(horizontal = GROUP_INSET)
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                if (!first && !lifted) RowDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 4.dp, end = ROW_INSET),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // The grip leads, the switch trails: dragging is done at the left edge, away from the toggle.
                     DragHandle(
                         reorder, id,
                         contentDescription = stringResource(Res.string.drag_to_reorder),
-                        modifier = Modifier.size(40.dp).padding(8.dp),
+                        modifier = Modifier.size(44.dp).padding(10.dp),
                     )
-                },
-                trailingContent = {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f).padding(start = 4.dp, end = 12.dp),
+                    )
                     Switch(
                         checked = layout.isVisible(id, profile),
                         onCheckedChange = { HomeLayoutPreferences.setVisible(id, it) },
                         enabled = section != HomeSection.MY_PLAYLIST || selected.isNotEmpty(),
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            checkedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
                         modifier = Modifier.semantics { contentDescription = title },
                     )
-                },
-            )
+                }
+            }
         }
         if (layout.order.isNotEmpty() || layout.hidden.isNotEmpty()) item {
             TextButton(onClick = HomeLayoutPreferences::resetSections, modifier = Modifier.padding(horizontal = 12.dp)) {

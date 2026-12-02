@@ -14,6 +14,7 @@ import com.music.laya.ui.screens.SettingsRow
 import com.music.laya.ui.screens.RowDivider
 import com.music.laya.data.settings.AppSettings
 import com.music.laya.data.settings.IosCustomization as Prefs
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.roundToInt
 
@@ -86,6 +87,7 @@ internal fun AndroidCustomizationSettings(contentPadding: PaddingValues) {
             "Downloads existing and new liked songs. Unliking keeps downloaded files.")) {
             toggle("좋아요 곡 자동 다운로드", "Download liked songs", "download_likes", Prefs.downloadLikes)
         }
+        AndroidStorageGroup()
         SettingsGroup(header = "Android Auto") {
             toggle("연결 중 화면 켜짐 유지", "Keep screen awake while connected", "keep_car_screen_on", Prefs.keepCarScreenOn)
         }
@@ -111,6 +113,51 @@ internal fun AndroidCustomizationSettings(contentPadding: PaddingValues) {
                 Text("지금 이 순간을 기억해", fontSize = ks.sp, fontWeight = FontWeight(kw), lineHeight = (ks * 1.24f).sp)
                 Spacer(Modifier.height(12.dp))
                 Text("Remember this moment", fontSize = ls.sp, fontWeight = FontWeight(lw), lineHeight = (ls * 1.24f).sp)
+            }
+        }
+    }
+}
+
+
+/** Same Storage group, placement and intervals as IosCustomizationScreen. */
+@Composable
+private fun AndroidStorageGroup() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var size by remember { mutableStateOf<Long?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { size = AndroidCacheCleaner.sizeBytes(context) }
+    @Composable fun every(days: Int) = when (days) {
+        1 -> androidText("매일", "Daily")
+        7 -> androidText("매주", "Weekly")
+        30 -> androidText("매월", "Monthly")
+        else -> androidText("안 함", "Off")
+    }
+    SettingsGroup(header = androidText("저장 공간", "Storage"), footer = androidText(
+        "이미지, 스트리밍 음원, 가사 번역 등 임시 파일을 지웁니다. 다운로드한 곡과 지금 재생 중인 곡은 지우지 않습니다.",
+        "Clears images, streamed audio, lyrics translations and other temporary files. Downloaded songs and the song playing are kept.")) {
+        SettingsRow(title = androidText("캐시 지우기", "Clear cache"), enabled = !clearing,
+            value = if (clearing) "…" else size?.let { bytes -> when {
+                bytes >= 1L shl 30 -> "${(bytes * 10 / (1L shl 30)) / 10.0} GB"
+                bytes >= 1L shl 20 -> "${bytes / (1L shl 20)} MB"
+                bytes >= 1L shl 10 -> "${bytes / (1L shl 10)} KB"
+                else -> "$bytes B"
+            } }, onClick = {
+                clearing = true
+                AndroidSettingsHost.clearCaches(onComplete = { scope.launch {
+                    size = AndroidCacheCleaner.sizeBytes(context)
+                    clearing = false
+                } })
+            })
+        RowDivider()
+        val days by Prefs.cacheAutoClearDays.collectAsState()
+        var picking by remember { mutableStateOf(false) }
+        Box {
+            SettingsRow(title = androidText("자동으로 캐시 지우기", "Clear cache automatically"), value = every(days), onClick = { picking = true })
+            DropdownMenu(expanded = picking, onDismissRequest = { picking = false }, modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd)) {
+                Prefs.CACHE_AUTO_CLEAR_DAYS.forEach { option ->
+                    DropdownMenuItem(text = { Text(every(option)) }, onClick = { Prefs.setCacheAutoClearDays(option); picking = false })
+                }
             }
         }
     }

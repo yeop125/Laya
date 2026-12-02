@@ -22,6 +22,7 @@ internal object IosPlayerStore {
         val artistId: String? = null, val explicit: Boolean? = null, val video: Boolean = false,
         val tier: String = "CONTEXT", val entryId: String? = null, val radio: String? = null,
         val setVideoId: String? = null, val source: String? = null, val sourceType: String? = null, val sourceId: String? = null,
+        val regularYouTube: Boolean = false,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -37,7 +38,7 @@ internal object IosPlayerStore {
             Track(
                 it.videoId, it.title, it.artist, it.thumbnailUrl, it.durationText, it.albumName, it.albumId,
                 it.artistId, it.isExplicit, it.isVideo, it.queueTier.name, it.queueEntryId, it.radioName,
-                it.setVideoId, it.playbackSource, it.playbackSourceType?.name, it.playbackSourceId,
+                it.setVideoId, it.playbackSource, it.playbackSourceType?.name, it.playbackSourceId, it.isRegularYouTube,
             )
         }
         d.setObject(json.encodeToString(tracks), "ios_last_queue")
@@ -64,7 +65,7 @@ internal object IosPlayerStore {
                 queueTier = runCatching { QueueTier.valueOf(it.tier) }.getOrDefault(QueueTier.CONTEXT),
                 queueEntryId = it.entryId, radioName = it.radio, playbackSource = it.source,
                 playbackSourceType = it.sourceType?.let { s -> runCatching { PlaybackSourceType.valueOf(s) }.getOrNull() },
-                playbackSourceId = it.sourceId,
+                playbackSourceId = it.sourceId, isRegularYouTube = it.regularYouTube,
             )
         }
         return Snapshot(

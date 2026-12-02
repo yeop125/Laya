@@ -64,7 +64,8 @@ fun AppSettings.init(context: Context, authStore: AuthStore) {
         ?: java.util.Locale.getDefault().language
     IosCustomization.install(settings, if (language == "ko") "ko" else "en",
         defaultFontSize = if (context.resources.configuration.smallestScreenWidthDp >= 600) 48 else 34,
-        keyPrefix = "android_")
+        keyPrefix = "android_",
+        defaultRegularYouTubeOnly = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK != android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
     com.music.laya.data.spotify.LocalPlaylistStore.init(context)
     watchConnection(context)
 }

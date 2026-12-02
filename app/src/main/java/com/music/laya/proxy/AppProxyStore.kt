@@ -11,6 +11,17 @@ object AppProxyStore {
     private const val PREFS = "laya_app_proxy_v1"
     private const val PASSWORD_KEY = "password_key"
     fun configured(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains("mode")
+    fun scope(context: Context): com.music.laya.data.AppProxyScope {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getString("scope", null)?.let { name ->
+            com.music.laya.data.AppProxyScope.entries.firstOrNull { it.name == name }
+        } ?: if (read(context).kind == AppProxyKind.DIRECT) com.music.laya.data.AppProxyScope.OFF else com.music.laya.data.AppProxyScope.ALL
+    }
+
+    fun saveScope(context: Context, scope: com.music.laya.data.AppProxyScope) {
+        check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("scope", scope.name).commit())
+    }
+
     @Synchronized
     fun read(context: Context): AppProxyRoute {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

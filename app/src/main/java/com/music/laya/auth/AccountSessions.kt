@@ -12,6 +12,7 @@ data class GoogleAccountSession(
     val email: String = "",
     val profiles: List<YouTubeProfile> = emptyList(),
     val activeProfileId: String? = null,
+    val youTubeCookie: String? = null,
 )
 
 /** One Personal or Brand identity available under a Google login. */
@@ -52,6 +53,7 @@ internal fun List<GoogleAccountSession>.toJson(): String = JSONArray().apply {
     forEach { session ->
         put(JSONObject().apply {
             put("id", session.accountId); put("cookie", session.cookie)
+            put("youTubeCookie", session.youTubeCookie)
             put("name", session.name); put("email", session.email)
             put("activeProfileId", session.activeProfileId)
             put("profiles", JSONArray().apply {
@@ -76,6 +78,7 @@ internal fun sessionsFromJson(raw: String?): List<GoogleAccountSession> = runCat
             val profiles = item.optJSONArray("profiles") ?: JSONArray()
             add(GoogleAccountSession(
                 accountId = item.optString("id", sessionId(cookie, null)), cookie = cookie,
+                youTubeCookie = item.optString("youTubeCookie").takeUnless { it.isBlank() || it == "null" },
                 name = item.optString("name"), email = item.optString("email"),
                 activeProfileId = item.optString("activeProfileId").ifBlank { null },
                 profiles = buildList {

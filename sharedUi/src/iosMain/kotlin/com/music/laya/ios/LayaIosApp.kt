@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import com.music.laya.data.settings.ThemeMode
 import com.music.laya.ui.components.SearchField
 import com.music.laya.ui.components.VoiceSearchButton
@@ -42,13 +43,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material3.CircularProgressIndicator
+import com.music.laya.ui.components.MessageState
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,6 +84,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -110,6 +118,8 @@ import com.music.laya.data.model.HEADER_ART_PX
 import com.music.laya.data.model.ROW_ART_PX
 import com.music.laya.data.model.artworkAt
 import com.music.laya.data.lyrics.LyricLine
+import kotlinx.coroutines.flow.first
+import com.music.laya.data.lyrics.LyricsPicks
 import com.music.laya.data.lyrics.LyricsRepository
 import com.music.laya.data.lyrics.LyricsSource
 import com.music.laya.data.model.HomeShelf
@@ -122,11 +132,14 @@ import com.music.laya.data.model.toSong
 import com.music.laya.ui.screens.SegmentedControl
 import com.music.laya.sharedui.resources.library
 import com.music.laya.sharedui.resources.search_source_addons
+import com.music.laya.sharedui.resources.search_regular_youtube_hint
 import com.music.laya.sharedui.resources.search_source_youtube
+import com.music.laya.sharedui.resources.search_source_yt_music
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.delay
 import com.music.laya.data.model.SearchResult
 import com.music.laya.data.model.ShelfItem
+import com.music.laya.data.model.KeyedMix
 import com.music.laya.data.model.Song
 import kotlinx.coroutines.withContext
 import com.music.laya.platform.ioDispatcher
@@ -134,6 +147,8 @@ import com.music.laya.data.model.UiState
 import com.music.laya.ui.LyricsProviderState
 import com.music.laya.ui.components.BottomTab
 import com.music.laya.ui.components.GlassNavBar
+import com.music.laya.ui.player.LocalMiniAutoMixArtwork
+import com.music.laya.ui.player.rememberMiniAutoMixArtwork
 import com.music.laya.ui.components.LocalAppBackdrop
 import com.music.laya.ui.components.LocalLiquidGlassEnabled
 import com.music.laya.ui.components.backdrop.backdrops.layerBackdrop
@@ -148,8 +163,10 @@ import com.music.laya.ui.player.PlayerSheetShape
 import com.music.laya.ui.theme.LayaTheme
 import com.music.laya.ui.utils.guardSheetFromContentTouches
 import com.music.laya.ui.player.NowPlayingScreen
+import com.music.laya.ui.player.QueueActions
 import com.music.laya.ui.screens.DetailScreen
 import com.music.laya.ui.screens.ExploreScreen
+import com.music.laya.ui.screens.MixesScreen
 import com.music.laya.ui.screens.MoodGenrePlaylistsScreen
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -159,6 +176,8 @@ import com.music.laya.data.model.DetailPage
 import com.music.laya.data.model.MoodGenre
 import com.music.laya.data.model.withoutRepeatsOf
 import com.music.laya.data.settings.AppSettings
+import com.music.laya.data.settings.IosPlaybackMode
+import com.music.laya.data.settings.IosCustomization
 import com.music.laya.data.settings.MusicVideoChoice
 import com.music.laya.ui.screens.HomeScreen
 import com.music.laya.ui.screens.LibraryGridPage
@@ -195,7 +214,6 @@ import com.music.laya.data.listentogether.JamInviteLink
 import com.music.laya.data.sources.AddonSource
 import com.music.laya.data.sources.SourceKind
 import com.music.laya.data.sources.SourceRegistry
-import com.music.laya.data.sources.SourceResolver
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
@@ -213,10 +231,24 @@ import com.music.laya.data.LikeState
 import com.music.laya.data.model.LibraryPage
 import com.music.laya.sharedui.resources.Res
 import com.music.laya.sharedui.resources.recognize_title
+import com.music.laya.sharedui.resources.radio
 import com.music.laya.sharedui.resources.history_empty
+import com.music.laya.sharedui.resources.history_removed
+import com.music.laya.sharedui.resources.history_remove_failed
 import com.music.laya.sharedui.resources.library_empty
+import com.music.laya.sharedui.resources.retry
+import com.music.laya.data.TrackLog
+import com.music.laya.data.innertube.YouTubeMusicUnavailableException
+import com.music.laya.data.settings.HomeLayoutPreferences
+import com.music.laya.data.settings.HomeSection
+import com.music.laya.data.stats.ListeningStats
 import com.music.laya.ui.screens.HistoryScreen
 import org.jetbrains.compose.resources.getString
+import com.music.laya.sharedui.resources.artist_label
+import com.music.laya.sharedui.resources.couldnt_find
+import com.music.laya.sharedui.resources.downloaded_songs
+import com.music.laya.sharedui.resources.listen_now
+import com.music.laya.sharedui.resources.something_went_wrong
 
 private fun ShelfItem.toSong() = videoId?.let {
     Song(it, title, InnertubeParser.artistFromSubtitle(subtitle), thumbnailUrl)
@@ -228,16 +260,51 @@ private fun List<ShelfItem>.songs() = mapNotNull { it.toSong() }
 @Composable
 fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     val scope = rememberCoroutineScope()
+    val artistLabel = stringResource(Res.string.artist_label)
+    val uriHandler = LocalUriHandler.current
     // The process singleton: a widget intent may have built it, queue restored, before any UI existed.
     val player = remember { IosPlayer.shared(engine) }
-    var tab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableStateOf(IosTab.Home) }
     var nowPlayingOpen by remember { mutableStateOf(false) }
     // Pushed pages (one global stack; a tab tap clears it) and the long-press menu.
     var stack by remember { mutableStateOf(emptyList<IosPage>()) }
     var menuSong by remember { mutableStateOf<Song?>(null) }
+    // The menu was opened on the account history page: it offers Remove from history.
+    var menuFromHistory by remember { mutableStateOf(false) }
+    LaunchedEffect(menuSong) { if (menuSong == null) menuFromHistory = false }
     val repeat by AppSettings.repeatMode.collectAsState()
     val shuffle by AppSettings.shuffleEnabled.collectAsState()
     val autoplay by AppSettings.autoplay.collectAsState()
+    val playbackMode by IosCustomization.playbackMode.collectAsState()
+    val regularYouTube = playbackMode.usesRegularYouTube
+    val native = IosNative.host
+    var proxyMode by remember(native) { mutableStateOf(native?.savedProxyMode() ?: IosAppProxyMode.Off) }
+    val showDiscoveryTabs = !regularYouTube || proxyMode == IosAppProxyMode.ListsOnly
+    val visibleTabs = remember(showDiscoveryTabs) {
+        IosTab.entries.filter { showDiscoveryTabs || !it.isDiscovery }
+    }
+    val tab = selectedTab.takeIf { it in visibleTabs } ?: IosTab.Home
+    LaunchedEffect(visibleTabs) {
+        if (selectedTab !in visibleTabs) selectedTab = IosTab.Home
+    }
+    var showConnectionSetup by remember { mutableStateOf(false) }
+    var proxyCrashNotice by remember { mutableStateOf(native?.takeProxyCrashNotice() == true) }
+    var showWireGuardSheet by remember { mutableStateOf(false) }
+    // The WireGuard screen can switch the connection on or off; read the saved mode again when it closes.
+    androidx.compose.runtime.DisposableEffect(native) {
+        val observer = platform.Foundation.NSNotificationCenter.defaultCenter.addObserverForName(
+            "LayaProxySettingsClosed", null, platform.Foundation.NSOperationQueue.mainQueue,
+        ) { _ -> native?.let { proxyMode = it.savedProxyMode() } }
+        onDispose { platform.Foundation.NSNotificationCenter.defaultCenter.removeObserver(observer) }
+    }
+    DisposableEffect(native) {
+        val center = platform.Foundation.NSNotificationCenter.defaultCenter
+        val token = center.addObserverForName(
+            platform.Foundation.NSUserDefaultsDidChangeNotification, null, platform.Foundation.NSOperationQueue.mainQueue,
+        ) { proxyMode = native?.savedProxyMode() ?: IosAppProxyMode.Off }
+        onDispose { center.removeObserver(token) }
+    }
+    var catalogProxyNotice by remember { mutableStateOf<IosCatalogProxyChange?>(null) }
     val onboardingComplete by AppSettings.onboardingComplete.collectAsState()
     var proxyWelcomeDone by remember { mutableStateOf(platform.Foundation.NSUserDefaults.standardUserDefaults.boolForKey("ios_proxy_welcome_done")) }
     LaunchedEffect(Unit) { IosLikedDownloads.install() }
@@ -267,6 +334,31 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
         player.play(entries, at, mixContinuation)
         if (com.music.laya.data.settings.IosCustomization.openPlayer.value) sheetMotion.open()
     }
+    /**
+     * The song's radio (#29), as Android's startRadio: YouTube Music's related tracks after it. Loaded before the
+     * player is touched, so a failed request leaves the queue that is playing alone. A track from another source
+     * seeds the radio with its YouTube match.
+     */
+    fun startRadio(song: Song) {
+        if (com.music.laya.data.listentogether.ListenTogether.state.value.controlsLocked) return
+        scope.launch {
+            val seed = com.music.laya.playback.youtubeSeedFor(song)
+            val related = seed?.let { YtMusicRepository.radio(it).getOrNull() }.orEmpty()
+                .filter { it.videoId != seed && it.videoId != song.videoId }
+                .distinctBy { it.videoId }
+            if (related.isEmpty()) {
+                val ko = com.music.laya.data.settings.IosCustomization.language.value == "ko"
+                IosPlayerHost.showMessage(if (ko) "라디오를 불러오지 못했습니다" else "Couldn't load the radio")
+                return@launch
+            }
+            val queue = (listOf(song) + related).map {
+                it.copy(radioName = song.title, playbackSource = song.title, playbackSourceId = song.videoId,
+                    playbackSourceType = com.music.laya.data.model.PlaybackSourceType.SHARED_LINK)
+            }
+            player.play(queue, 0)
+            if (com.music.laya.data.settings.IosCustomization.openPlayer.value) sheetMotion.open()
+        }
+    }
     sheetMotion.windowInfo = LocalWindowInfo.current
     sheetMotion.flingVelocity = with(LocalDensity.current) { PLAYER_PULL_FLING_VELOCITY.toPx() }
     val signedIn by IosAuth.signedIn.collectAsState()
@@ -280,6 +372,23 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     var loginGate by remember { mutableStateOf(false) }
     // The source being verified, and its row: closed without a session, the switch goes back off.
     var verifying by remember { mutableStateOf<Pair<com.music.laya.data.sources.lossless.LosslessProvider, String>?>(null) }
+    // A Tidal / Qobuz row a lost session switched off, offered its check again at launch and on coming back (#72).
+    var reverifying by remember { mutableStateOf<Pair<com.music.laya.data.sources.lossless.LosslessProvider, String>?>(null) }
+    fun offerReverify() {
+        if (!AppSettings.losslessAutoReverify.value || verifying != null || reverifying != null) return
+        reverifying = com.music.laya.data.sources.LosslessSource.nextReverify()
+    }
+    LaunchedEffect(Unit) {
+        // After the sessions have been read and checked at startup.
+        kotlinx.coroutines.delay(1_500)
+        offerReverify()
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val observer = platform.Foundation.NSNotificationCenter.defaultCenter.addObserverForName(
+            platform.UIKit.UIApplicationDidBecomeActiveNotification, null, platform.Foundation.NSOperationQueue.mainQueue,
+        ) { _ -> offerReverify() }
+        onDispose { platform.Foundation.NSNotificationCenter.defaultCenter.removeObserver(observer) }
+    }
     val spotifyConnected = AppSettings.spotifySpdcToken.collectAsState().value.isNotBlank()
     var showSpotifyLogin by remember { mutableStateOf(false) }
     var showSpotifyImport by remember { mutableStateOf(false) }
@@ -299,9 +408,19 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     val homeShelves = remember { mutableListOf<HomeShelf>() }
     val homeSeen = remember { mutableSetOf<String>() }
     var homeContinuation by remember { mutableStateOf<String?>(null) }
+    var homeMusicUnavailable by remember { mutableStateOf(false) }
     var homePaging by remember { mutableStateOf(false) }
     var homePending by remember { mutableIntStateOf(0) }
     var recentsLoading by remember { mutableStateOf(false) }
+    // The launch logo holds until Home (and its Recents) has landed, so the app opens on a filled page.
+    LaunchedEffect(home !is UiState.Loading && !recentsLoading, onboardingComplete) {
+        if (!onboardingComplete || (home !is UiState.Loading && !recentsLoading)) IosSplashGate.ready.value = true
+    }
+    // Home's mood chips, as MainViewModel.selectHomeChip: the picked chip's feed loads beside Home's own.
+    var homeChips by remember { mutableStateOf<List<MoodGenre>>(emptyList()) }
+    var homeChip by remember { mutableStateOf<MoodGenre?>(null) }
+    var homeChipShelves by remember { mutableStateOf<UiState<List<HomeShelf>>>(UiState.Loading) }
+    var homeChipJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun publishHome(shelves: List<HomeShelf>, prepend: Boolean = false) {
         if (prepend) {
             val titles = shelves.map { it.title.lowercase() }.toSet()
@@ -315,14 +434,34 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
         }
         home = UiState.Success(homeShelves.toList())
     }
-    suspend fun loadHome() = coroutineScope {
+    suspend fun loadHomeFeeds() = coroutineScope {
         homeShelves.clear(); homeSeen.clear(); homeContinuation = null; homePaging = false
         recentsLoading = signedIn
         homePending = 1 + YtMusicRepository.HOME_SUPPLEMENT_BROWSE_IDS.size
         launch {
             YtMusicRepository.home()
-                .onSuccess { homeContinuation = it.continuation; publishHome(it.shelves) }
-                .onFailure { if (home !is UiState.Success) home = UiState.Error(friendly(it)) }
+                .onSuccess {
+                    homeMusicUnavailable = false
+                    homeContinuation = it.continuation
+                    homeChips = it.chips
+                    publishHome(it.shelves)
+                }
+                .onFailure { failure ->
+                    homeMusicUnavailable = failure is YouTubeMusicUnavailableException
+                    if (homeMusicUnavailable && IosNative.host?.regularYouTubeLibraryDirect() == true) {
+                        val recents = ListeningStats.recentTracks(20).map {
+                            ShelfItem(it.title, it.artist, it.art, videoId = it.id, browseId = null)
+                        }
+                        if (recents.isNotEmpty()) publishHome(listOf(HomeShelf("Recents", recents)), prepend = true)
+                        val layout = HomeLayoutPreferences.layout.value
+                        val showPins = layout.isVisible(HomeSection.MY_PLAYLIST.id, homePlaylistProfile)
+                        if (homeShelves.isNotEmpty() || showPins) {
+                            home = UiState.Success(homeShelves.toList())
+                        } else home = UiState.Error(friendly(failure))
+                    } else if (home !is UiState.Success || homeShelves.isEmpty()) {
+                        home = UiState.Error(friendly(failure))
+                    }
+                }
             homePending--
         }
         if (signedIn) launch {
@@ -335,6 +474,12 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                 homePending--
             }
         }
+    }
+    suspend fun loadHome() {
+        loadHomeFeeds()
+        // Every request has answered and none added a shelf (an empty feed returns before setting it): Home is empty,
+        // not loading. Left as Loading, the skeleton never ended and My Playlist, which needs no request, never showed.
+        if (home is UiState.Loading) home = UiState.Success(homeShelves.toList())
     }
     fun loadMoreHome() {
         val token = homeContinuation ?: return
@@ -363,7 +508,10 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
             }
         }
     }
-    LaunchedEffect(Unit) { launch { loadExplore() }; loadHome() }
+    LaunchedEffect(Unit) { loadHome() }
+    LaunchedEffect(showDiscoveryTabs) {
+        if (showDiscoveryTabs && explore !is UiState.Success) loadExplore()
+    }
     // Recents is the account's history: each play YouTube registers makes it stale (MainViewModel's homeStale).
     LaunchedEffect(Unit) {
         PlaybackTracker.registeredPlays.drop(1).collect {
@@ -374,6 +522,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     // Library: same calls MainViewModel.fetchLibrary makes (liked songs beyond page one are synced into LikeState).
     var library by remember { mutableStateOf<UiState<LibraryPage>>(UiState.Loading) }
     var libraryRefreshing by remember { mutableStateOf(false) }
+    var homeRefreshing by remember { mutableStateOf(false) }
     suspend fun loadLibrary() {
         library = YtMusicRepository.library().fold(
             onSuccess = { page ->
@@ -382,22 +531,85 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                 }
                 if (page.isEmpty) UiState.Error(getString(Res.string.library_empty)) else UiState.Success(page.copy(likedContinuation = null))
             },
-            onFailure = { UiState.Error(it.message ?: "Error") },
+            onFailure = { UiState.Error(friendly(it)) },
         )
     }
     val sessionVersion by IosAuth.sessionVersion.collectAsState()
+    // Whether a playlist is the account's own, known before its menu opens, so "Remove from playlist" shows at once.
+    val playlistOwnership = remember(sessionVersion) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    val playingPlaylist = player.song?.playbackSourceId?.takeIf { it.startsWith("VL") }
+    LaunchedEffect(playingPlaylist, signedIn, sessionVersion) {
+        val browseId = playingPlaylist ?: return@LaunchedEffect
+        if (!signedIn || browseId in playlistOwnership) return@LaunchedEffect
+        val session = sessionVersion
+        val owned = YtMusicRepository.playlistOwned(browseId).getOrNull()
+        if (owned != null && session == IosAuth.sessionVersion.value && browseId !in playlistOwnership) {
+            playlistOwnership[browseId] = owned
+        }
+    }
+    suspend fun loadDetailWithOwnership(page: DetailPage): DetailPage {
+        val session = sessionVersion
+        return loadDetail(page) { owned ->
+            if (IosAuth.sessionVersion.value == session) playlistOwnership[page.browseId] = owned
+        }
+    }
+    // Radio: the signed-in "Mixed for you" cards, fetched the first time the tab opens
+    // and again for a different account (MainViewModel's onMixesShown).
+    var mixes by remember { mutableStateOf<UiState<List<KeyedMix>>>(UiState.Loading) }
+    var mixesRefreshing by remember { mutableStateOf(false) }
+    suspend fun loadMixes() {
+        mixes = YtMusicRepository.mixedForYouKeyed().fold({ UiState.Success(it) }, { UiState.Error(friendly(it)) })
+    }
+    var mixesLoadedFor by remember { mutableStateOf<Int?>(null) }
+    // Signed out, Radio's stations come from the moods instead (YtMusicRepository.moodStations).
+    var moodStations by remember { mutableStateOf<UiState<List<HomeShelf>>>(UiState.Loading) }
+    LaunchedEffect(tab == IosTab.Radio, signedIn) {
+        if (tab != IosTab.Radio || signedIn || moodStations is UiState.Success) return@LaunchedEffect
+        moodStations = UiState.Loading
+        moodStations = YtMusicRepository.moodStations().fold({ UiState.Success(it) }, { UiState.Error(friendly(it)) })
+    }
+    LaunchedEffect(tab == IosTab.Radio, signedIn, sessionVersion) {
+        if (!signedIn) mixesLoadedFor = null
+        else if (tab == IosTab.Radio && mixesLoadedFor != sessionVersion) {
+            mixesLoadedFor = sessionVersion
+            mixes = UiState.Loading
+            loadMixes()
+        }
+    }
     // Keyed on the identity too: switching account or profile keeps signedIn true but changes whose library this is.
     LaunchedEffect(signedIn, sessionVersion) {
-        if (signedIn) { library = UiState.Loading; loadLibrary(); loadHome() }
-        else { library = UiState.Loading; stack = stack.filterNot { it is IosPage.Account || it is IosPage.History } }
+        stack = stack.filterNot { page ->
+            page is IosPage.YouTubePlaylists || (page is IosPage.Detail &&
+                (IosRegularYouTube.isLibraryPlaylist(page.page.browseId) || page.page.browseId == YtMusicRepository.LIKED_MUSIC)) ||
+                (!signedIn && (page is IosPage.Account || page is IosPage.History))
+        }
+        library = UiState.Loading
+        if (signedIn) { loadLibrary(); loadHome() }
+    }
+    /** As MainViewModel.removeFromHistory: the row goes at once and comes back if YouTube refuses. */
+    fun removeFromHistory(songs: List<Song>) {
+        val page = stack.lastOrNull { it is IosPage.History } as? IosPage.History ?: return
+        val ids = songs.mapTo(HashSet()) { it.videoId }
+        val shown = (page.songs as? UiState.Success)?.data ?: return
+        val left = shown.filterNot { it.videoId in ids }
+        scope.launch {
+            val emptied = UiState.Error(getString(Res.string.history_empty))
+            stack = stack.map { if (it === page) IosPage.History(if (left.isEmpty()) emptied else UiState.Success(left)) else it }
+            val removed = YtMusicRepository.removeFromHistory(ids).isSuccess
+            if (!removed) stack = stack.map { if (it is IosPage.History) page else it }
+            IosPlayerHost.messages.value =
+                getString(if (removed) Res.string.history_removed else Res.string.history_remove_failed)
+        }
     }
     fun openHistory() {
-        val loading = IosPage.History(UiState.Loading)
+        // The last fetch shows at once; the fresh one replaces it.
+        val cached = YtMusicRepository.cachedHistory()?.takeIf { it.isNotEmpty() }
+        val loading = IosPage.History(cached?.let { UiState.Success(it) } ?: UiState.Loading)
         stack = stack + loading
         scope.launch {
             val songs = YtMusicRepository.history().fold(
                 { if (it.isEmpty()) UiState.Error(getString(Res.string.history_empty)) else UiState.Success(it) },
-                { UiState.Error(it.message ?: "Error") },
+                { if (cached != null) UiState.Success(cached) else UiState.Error(friendly(it)) },
             )
             stack = stack.map { if (it === loading) IosPage.History(songs) else it }
         }
@@ -452,6 +664,11 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     val downloaded by IosDownloads.savedIds.collectAsState()
     fun canLikeOnLockScreen(song: Song?) = signedIn && song != null && song.localUri == null &&
         song.videoId !in downloaded && SourceRegistry.parseTrackKey(song.videoId) == null
+    // The colour background behind every page follows the playing song's artwork.
+    LaunchedEffect(player.song?.thumbnailUrl) {
+        com.music.laya.ui.theme.AmbientArtwork.url.value =
+            player.song?.thumbnailUrl.artworkAt(com.music.laya.data.model.ROW_ART_PX)
+    }
     LaunchedEffect(player) {
         player.onRemoteLike = { player.song?.takeIf(::canLikeOnLockScreen)?.let { toggleLike(it.videoId) } }
         snapshotFlow { player.song.let { canLikeOnLockScreen(it) to (it != null && isLiked(it.videoId)) } }
@@ -498,7 +715,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                     command == "search" -> {
                         nowPlayingOpen = false
                         stack = emptyList()
-                        tab = 3
+                        selectedTab = IosTab.Search
                     }
                     // The Control Center control / Shortcuts action: straight to listening.
                     command == "recognize" -> {
@@ -525,6 +742,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
         }
     }
     var playlistTarget by remember { mutableStateOf<Song?>(null) }
+    var queuePlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
     var infoTarget by remember { mutableStateOf<Song?>(null) }
     var sleepPicker by remember { mutableStateOf(false) }
     var testSheet by remember { mutableStateOf<String?>(null) } // only set by the LAYA_OPEN=player-output|pipeline hook
@@ -544,13 +762,13 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     // to just now is [MusicVideoChoice.watching], playing on, picture up, until the track changes.
     val switchedToVideo = remember { mutableSetOf<String>() }
     val inParty = com.music.laya.data.listentogether.ListenTogether.state.collectAsState().value.inParty
-    LaunchedEffect(player.song?.videoId, inParty) {
+    LaunchedEffect(player.song?.videoId, player.song?.isRegularYouTube, inParty, regularYouTube) {
         val song = player.song
         alternateVersion = null
-        MusicVideoChoice.onTrackChanged(song?.videoId)
+        MusicVideoChoice.onTrackChanged(song?.videoId.takeUnless { regularYouTube })
         // A saved song still offers its music video, streamed; a saved video is never swapped away
         // from the file for a stream of its audio.
-        if (song == null || inParty || (song.localUri != null && song.isVideo)) return@LaunchedEffect
+        if (song == null || song.isRegularYouTube || regularYouTube || inParty || (song.localUri != null && song.isVideo)) return@LaunchedEffect
         val other = versionPairs[song.videoId] ?: withContext(ioDispatcher) {
             runCatching {
                 if (song.isVideo) YtMusicRepository.resolveAudio(song).takeIf { it.videoId != song.videoId }
@@ -573,7 +791,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
         }
     }
     val toggleVersion: (() -> Unit)? = alternateVersion
-        ?.takeIf { (id, _) -> id == player.song?.videoId }
+        ?.takeIf { (id, _) -> id == player.song?.videoId && player.song?.isRegularYouTube == false && !regularYouTube }
         ?.let { (_, other) ->
             {
                 val from = player.song
@@ -591,18 +809,130 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
         }
 
     // A track's own rating comes from its menu data; the playing track and the long-pressed one are looked up.
-    LaunchedEffect(player.song?.videoId, signedIn) {
-        val id = player.song?.videoId ?: return@LaunchedEffect
+    LaunchedEffect(player.song?.videoId, player.song?.isRegularYouTube, signedIn) {
+        val id = player.song?.takeUnless { it.isRegularYouTube }?.videoId ?: return@LaunchedEffect
         if (signedIn) YtMusicRepository.songMenu(id).getOrNull()?.let { LikeState.rememberStated(id, it.likeStatus) }
     }
-    LaunchedEffect(menuSong?.videoId, signedIn) {
-        val id = menuSong?.videoId ?: return@LaunchedEffect
+    LaunchedEffect(menuSong?.videoId, menuSong?.isRegularYouTube, signedIn) {
+        val id = menuSong?.takeUnless { it.isRegularYouTube }?.videoId ?: return@LaunchedEffect
         if (signedIn) YtMusicRepository.songMenu(id).getOrNull()?.let { LikeState.rememberStated(id, it.likeStatus) }
     }
 
     fun openDetail(id: String, title: String, subtitle: String = "", thumb: String? = null, type: BrowseType = BrowseType.OTHER) {
         val base = loadingPage(id, title, subtitle, thumb, type)
-        stack = stack + IosPage.Detail(base)
+        val opening = IosPage.Detail(base)
+        stack = stack + opening
+        val likes = id == IosRegularYouTube.LIKED_MUSIC || id == YtMusicRepository.LIKED_MUSIC
+        if (likes || IosRegularYouTube.isLibraryPlaylist(id)) {
+            val session = IosAuth.sessionVersion.value
+            scope.launch {
+                fun update(songs: UiState<List<Song>>) {
+                    opening.page = opening.page.copy(songs = songs)
+                }
+                val songs = mutableListOf<Song>()
+                val knownMusic = mutableSetOf<String>()
+                // The same song liked on both sides comes back under two IDs (the catalogue track and a video):
+                // shown once, keyed by its cleaned title and artist.
+                val knownSongs = mutableSetOf<String>()
+                fun songKey(song: Song): String {
+                    fun squash(value: String) = value.lowercase().removeSuffix(" - topic").filter(Char::isLetterOrDigit)
+                    return squash(song.title) + "|" + squash(song.artist.substringBefore(',').substringBefore('&'))
+                }
+                fun stillOpen() = IosAuth.sessionVersion.value == session && opening in stack
+                suspend fun loadPages(fetch: suspend (String?) -> IosRegularYouTube.LibraryTracks): Int {
+                    val seen = mutableSetOf<String>()
+                    var token: String? = null
+                    var received = 0
+                    do {
+                        if (!stillOpen()) break
+                        val next = fetch(token)
+                        if (!stillOpen()) break
+                        received += next.received
+                        val added = if (likes) next.songs.filter { knownMusic.add(it.videoId) && knownSongs.add(songKey(it)) } else next.songs
+                        songs += added
+                        if (added.isNotEmpty()) update(UiState.Success(songs.toList()))
+                        token = next.next?.takeIf(seen::add)
+                    } while (token != null)
+                    return received
+                }
+                suspend fun tryLikes(source: String, fetch: suspend (String?) -> IosRegularYouTube.LibraryTracks): Result<Int> = try {
+                    val before = songs.size
+                    val received = loadPages(fetch)
+                    TrackLog.d("Laya", "$source likes: received=$received added=${songs.size - before} total=${songs.size}")
+                    Result.success(received)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    TrackLog.w("Laya", "$source likes could not load (${failure::class.simpleName})")
+                    Result.failure(failure)
+                }
+                try {
+                    if (!likes) {
+                        val account = IosRegularYouTube.libraryAccount()
+                        loadPages { IosRegularYouTube.accountPlaylistTracks(account, id, it, knownMusic) }
+                        if (stillOpen() && songs.isEmpty()) update(UiState.Error(getString(Res.string.library_empty)))
+                        return@launch
+                    }
+
+                    // Read the account's Music library through the catalog route. The regular website
+                    // can return a subset even when its music-only playlist is nonempty.
+                    val music = if (stillOpen() && signedIn) tryLikes("YouTube Music catalog") { token ->
+                        val directPlayback = id == IosRegularYouTube.LIKED_MUSIC &&
+                            IosNative.host?.regularYouTubeLibraryDirect() == true
+                        val result = (if (token == null) YtMusicRepository.browseSongs(YtMusicRepository.LIKED_MUSIC)
+                            else YtMusicRepository.moreSongs(token)).getOrThrow()
+                        IosRegularYouTube.LibraryTracks(
+                            result.songs.map { if (directPlayback) it.copy(isRegularYouTube = true) else it },
+                            result.continuation,
+                        )
+                    } else null
+                    if (!stillOpen()) return@launch
+
+                    val account = try {
+                        IosRegularYouTube.libraryAccount()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        TrackLog.w("Laya", "Regular YouTube likes session unavailable (${failure::class.simpleName})")
+                        null
+                    }
+                    val general = if (account != null && stillOpen()) {
+                        val musicOnly = tryLikes("Regular YouTube music-only") { IosRegularYouTube.accountMusicLikes(account, it) }
+                        // The liked music list (LM) is the list itself, as YouTube Music shows it. Every liked video
+                        // (LL) is read only when LM came back with next to nothing: checking each one for music took
+                        // a request per video, over a thousand for a long like history, to find a handful of songs.
+                        if (stillOpen() && songs.size <= 1) {
+                            tryLikes("Regular YouTube videos") {
+                                IosRegularYouTube.accountPlaylistTracks(account, IosRegularYouTube.LIKED_MUSIC, it, knownMusic.toSet())
+                            }
+                        } else musicOnly
+                    } else null
+
+                    if (stillOpen() && songs.isEmpty()) {
+                        val ko = IosCustomization.language.value == "ko"
+                        val message = when {
+                            (general?.getOrNull() ?: 0) > 0 -> if (ko)
+                                "좋아요 목록은 불러왔지만 음악으로 확인할 수 있는 곡이 없어요."
+                            else "Liked videos loaded, but none could be verified as music."
+                            music?.exceptionOrNull() is YouTubeMusicUnavailableException -> if (ko)
+                                "현재 연결에서는 YouTube Music 좋아요를 불러올 수 없고, 일반 YouTube에서도 좋아요한 음악을 찾지 못했어요."
+                            else "Your current connection could not load YouTube Music likes, and no liked music was found on regular YouTube."
+                            music?.isFailure == true && general?.isSuccess != true -> if (ko)
+                                "좋아요 목록을 불러오지 못했어요. 잠시 후 다시 열어 주세요."
+                            else "Couldn't load your likes. Reopen the list to try again."
+                            else -> if (ko) "이 계정에서 좋아요 표시한 음악을 찾지 못했어요."
+                            else "No liked music was found for this account."
+                        }
+                        update(UiState.Error(message))
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    if (stillOpen() && songs.isEmpty()) update(UiState.Error(friendly(failure)))
+                }
+            }
+            return
+        }
         if (id.startsWith(SPOTIFY_PAGE_PREFIX)) {
             scope.launch {
                 loadSpotifyPage(id) { change ->
@@ -614,7 +944,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
             return
         }
         scope.launch {
-            val loaded = loadDetail(base)
+            val loaded = loadDetailWithOwnership(base)
             stack = stack.map { if (it is IosPage.Detail && it.page === base) IosPage.Detail(loaded) else it }
             if (YtMusicRepository.isRadioMix(id)) return@launch
             val seen = HashSet<String>()
@@ -646,7 +976,16 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
         }
     }
     fun openShelfItem(item: ShelfItem) {
-        item.browseId?.let { openDetail(it, item.title, item.subtitle, item.thumbnailUrl) }
+        item.browseId?.let {
+            val type = if (IosRegularYouTube.isLibraryPlaylist(it)) BrowseType.PLAYLIST else BrowseType.OTHER
+            openDetail(it, item.title, item.subtitle, item.thumbnailUrl, type)
+        }
+    }
+    fun openLibraryPlaylist(item: ShelfItem) {
+        val directId = if (signedIn && (regularYouTube || homeMusicUnavailable) &&
+            IosNative.host?.regularYouTubeLibraryDirect() == true
+        ) item.browseId?.let(IosRegularYouTube::directPlaylistId) else null
+        openShelfItem(if (directId == null) item else item.copy(browseId = directId))
     }
     fun swipe(song: Song) = if (swipeNext) player.playNext(song) else player.addToQueue(song)
 
@@ -657,7 +996,31 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var typeahead by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     var searchSubmitted by remember { mutableStateOf(false) }
-    var searchSource by remember { mutableIntStateOf(0) } // 0 YouTube, 1 Library, 2 Addons
+    // 0 YouTube Music, 1 Library, 2 Addons, 3 YouTube.
+    var searchSourceOverride by rememberSaveable(regularYouTube) { mutableStateOf<Int?>(null) }
+    val searchSource = searchSourceOverride ?: if (regularYouTube) 3 else 0
+    var regularResults by remember { mutableStateOf<UiState<List<SearchResult>>?>(null) }
+    var regularJob by remember { mutableStateOf<Job?>(null) }
+    var regularSearchCount by remember { mutableIntStateOf(0) }
+    fun searchRegularYouTube() {
+        val term = query.trim()
+        if (term.isBlank()) return
+        searchSubmitted = true
+        suggestions = emptyList()
+        typeahead = emptyList()
+        regularJob?.cancel()
+        regularResults = UiState.Loading
+        regularSearchCount++
+        regularJob = scope.launch {
+            try {
+                regularResults = UiState.Success(IosRegularYouTube.search(term))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                regularResults = UiState.Error(friendly(failure))
+            }
+        }
+    }
     var addonResults by remember { mutableStateOf<UiState<List<Song>>?>(null) }
     var addonJob by remember { mutableStateOf<Job?>(null) }
     val addonHistory by IosSearchHistory.addonRecent.collectAsState()
@@ -694,15 +1057,26 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
         results = UiState.Loading
         results = YtMusicRepository.searchPage(query, filter, anonymous).fold(
             { searchContinuation = it.continuation; UiState.Success(it.rows) },
-            { UiState.Error(it.message ?: "Error") },
+            { UiState.Error(friendly(it)) },
         )
     }
     fun onQueryChange(value: String) {
+        if (value != query) {
+            regularJob?.cancel()
+            regularResults = null
+        }
         query = value
         searchSubmitted = false
         if (value.isBlank()) { suggestions = emptyList(); typeahead = emptyList(); results = null; addonJob?.cancel(); addonResults = null }
     }
     fun searchFor(term: String) { query = term; scope.launch { search() } }
+    fun submitSearch() {
+        when (searchSource) {
+            0 -> scope.launch { search(anonymous = false) }
+            2 -> searchAddons()
+            3 -> searchRegularYouTube()
+        }
+    }
     // Typing: completions (led by the raw text) and live media, debounced; cancelled by the next keystroke or a submit.
     LaunchedEffect(query, searchSubmitted, searchSource) {
         if (searchSubmitted || searchSource != 0 || query.isBlank()) return@LaunchedEffect
@@ -746,13 +1120,46 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     // Android's player backfill: a track started from a feed or the queue rarely knows its album and artist pages, so
     // ask once the player is up. The credits and the menu's Open album / Open artist rows go nowhere without them.
     var links by remember { mutableStateOf<Song?>(null) }
-    LaunchedEffect(player.song?.videoId, nowPlayingOpen) {
+    LaunchedEffect(player.song?.videoId, player.song?.isRegularYouTube, nowPlayingOpen, regularYouTube) {
         links = null
-        val current = player.song ?: return@LaunchedEffect
-        if (nowPlayingOpen && current.needsLinks()) links = YtMusicRepository.trackLinks(current.videoId).getOrNull()
+        val current = player.song?.takeUnless { it.isRegularYouTube } ?: return@LaunchedEffect
+        if (nowPlayingOpen && !regularYouTube && current.needsLinks()) links = YtMusicRepository.trackLinks(current.videoId).getOrNull()
     }
     // Lyrics for the playing song, once its duration is known.
-    val song = remember(player.song, links) { player.song?.withLinks(links) }
+    val song = remember(player.song, links, regularYouTube) {
+        player.song?.withLinks(links)?.let { if (regularYouTube && it.isVideo) it.copy(isVideo = false) else it }
+    }
+    fun openSongArtist(track: Song, id: String?, name: String, fromPlayer: Boolean = false) {
+        val known = id ?: track.artistId?.takeIf { name == track.artist }
+        if (track.isRegularYouTube || regularYouTube) {
+            scope.launch {
+                val channel = try {
+                    IosRegularYouTube.channelForArtist(track, known, name)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (fromPlayer && (!nowPlayingOpen || player.song?.videoId != track.videoId ||
+                    player.song?.queueEntryId != track.queueEntryId)
+                ) return@launch
+                if (channel == null || !runCatching { uriHandler.openUri("https://www.youtube.com/channel/$channel") }.isSuccess) {
+                    IosPlayerHost.showMessage(
+                        if (IosCustomization.language.value == "ko") "$name YouTube 채널을 열 수 없어요."
+                        else "Couldn't open the YouTube channel for $name.",
+                    )
+                }
+            }
+            return
+        }
+        sheetMotion.close()
+        if (known != null) openDetail(known, name, "Artist", null, BrowseType.ARTIST)
+        else scope.launch {
+            YtMusicRepository.findArtistPageId(name).getOrNull()
+                ?.let { openDetail(it, name, "Artist", null, BrowseType.ARTIST) }
+                ?: IosPlayerHost.showMessage("Couldn't find $name")
+        }
+    }
     var lyrics by remember(song?.videoId) { mutableStateOf<List<LyricLine>?>(null) }
     var lyricsSource by remember(song?.videoId) { mutableStateOf<LyricsSource?>(null) }
     var lyricsChecked by remember(song?.videoId) { mutableStateOf(false) }
@@ -760,17 +1167,19 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     // Per-provider picker state, mirroring MainViewModel: hits are kept so choosing one is instant.
     var providerStates by remember(song?.videoId) { mutableStateOf(LyricsSource.entries.associateWith { LyricsProviderState.NOT_FETCHED }) }
     val providerHits = remember(song?.videoId) { mutableMapOf<LyricsSource, LyricsRepository.Result>() }
-    var selectedProvider by remember(song?.videoId) { mutableStateOf<LyricsSource?>(null) }
+    // A provider picked by hand for this track earlier, kept across leaving it and coming back.
+    var selectedProvider by remember(song?.videoId) { mutableStateOf(song?.let { LyricsPicks[it.videoId] }) }
     fun showLyrics(r: LyricsRepository.Result) { lyrics = r.lines; lyricsSource = r.source; lyricsChecked = true }
     fun fetchProvider(s: LyricsSource?) { // null = the automatic lookup across all enabled providers
         val sg = song ?: return
         val all = s == null
         scope.launch {
             val sources = if (all) lyricsSourceSet.takeIf { syncedLyrics }.orEmpty() else setOf(s!!)
+            val availableSources = if (sg.isRegularYouTube) sources - LyricsSource.YOUTUBE_MUSIC else sources
             // Switched off (or every source unticked): nothing to look up, as MainViewModel.loadLyrics.
-            if (sources.isEmpty()) { lyrics = null; lyricsSource = null; lyricsChecked = true; return@launch }
+            if (availableSources.isEmpty()) { lyrics = null; lyricsSource = null; lyricsChecked = true; return@launch }
             val found = LyricsRepository.lyrics(
-                sg.videoId, sg.title, sg.artist, player.durationMs, sg.albumName, sources,
+                sg.videoId, sg.title, sg.artist, player.durationMs, sg.albumName, availableSources,
                 if (all) AppSettings.lyricsSourceOrder.value else listOf(s!!), all && AppSettings.prioritizeSyllableSync.value,
                 onSourceStarted = { providerStates = providerStates + (it to LyricsProviderState.FETCHING) },
                 onSourceResult = { p, r ->
@@ -793,10 +1202,18 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     }
     LaunchedEffect(song?.videoId, durationKnown, syncedLyrics, lyricsSourceSet) {
         if (song == null || !durationKnown) return@LaunchedEffect
+        // The hand-picked provider alone, as MainViewModel.loadLyrics; the usual race only on a miss.
+        val pick = selectedProvider?.takeIf { syncedLyrics && it in lyricsSourceSet }
+        if (pick != null) {
+            fetchProvider(pick)
+            snapshotFlow { providerStates[pick] }.first { it == LyricsProviderState.FOUND || it == LyricsProviderState.NOT_FOUND }
+            if (providerStates[pick] == LyricsProviderState.FOUND) return@LaunchedEffect
+        }
         fetchProvider(null)
     }
     fun selectProvider(s: LyricsSource) {
         selectedProvider = s
+        song?.let { LyricsPicks[it.videoId] = s }
         when (providerStates[s]) {
             LyricsProviderState.FOUND -> providerHits[s]?.let(::showLyrics)
             LyricsProviderState.NOT_FETCHED, null -> fetchProvider(s)
@@ -890,7 +1307,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
         }
     }
 
-    val replayOpen = stack.lastOrNull() === IosPage.Replay || replayStory != null || showReplayShare || (tab == 2 && stack.isEmpty())
+    val replayOpen = stack.lastOrNull() === IosPage.Replay || replayStory != null || showReplayShare || (tab == IosTab.Library && stack.isEmpty())
     val (replay, setReplayPeriod) = rememberReplayState(replayOpen)
     val replayCards = remember(replay.summary) { replay.summary?.takeUnless { it.isEmpty }?.cards().orEmpty() }
     // Debug only: SIMCTL_CHILD_LAYA_SEED_PLAYS=1 fills the listening record with fake plays (never set in normal use).
@@ -932,8 +1349,8 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                 }
             }
             what == "downloads" -> stack = stack + IosPage.Detail(IosDownloads.page())
-            what == "search" -> tab = 3
-            what == "library" -> tab = 2
+            what == "search" -> selectedTab = IosTab.Search
+            what == "library" -> selectedTab = IosTab.Library
             what == "sources" -> stack = stack + IosPage.Sources
             what == "party" -> stack = stack + IosPage.ListenTogether
             what.startsWith("artist:") -> YtMusicRepository.search(what.removePrefix("artist:"), SearchFilter.ARTISTS).getOrNull()
@@ -950,14 +1367,59 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     val homePull = rememberPullToRefreshState()
     val explorePull = rememberPullToRefreshState()
     val libraryPull = rememberPullToRefreshState()
-    val tabs = remember {
-        listOf(
-            BottomTab("Home", Icons.Filled.Home),
-            BottomTab("Explore", Icons.Filled.Explore),
-            BottomTab("Library", Icons.Filled.LibraryMusic),
-            BottomTab("Search", Icons.Filled.Search),
-        )
+    val mixesList = rememberLazyListState()
+    /** A new playback route; search's answers came from the old one, so they are dropped when the source changes. */
+    fun changePlaybackMode(mode: IosPlaybackMode) {
+        if (mode.usesRegularYouTube != regularYouTube) {
+            regularJob?.cancel()
+            regularResults = null
+            suggestions = emptyList()
+            typeahead = emptyList()
+            searchSubmitted = false
+        }
+        player.setPlaybackMode(mode)
     }
+    // The search box's focus, asked for when the Search tab is opened (keyboard up at once, as YouTube Music's) or
+    // tapped again while showing (as Apple Music's).
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var focusSearch by remember { mutableStateOf(false) }
+    LaunchedEffect(focusSearch, tab) {
+        if (!focusSearch || tab != IosTab.Search) return@LaunchedEffect
+        // Not until the tab switch has finished: Search rises in a transition layer and is composed again in place
+        // once it lands, which drops a focus taken earlier (the keyboard came up and went straight back down).
+        kotlinx.coroutines.delay(SEARCH_FOCUS_AFTER_MS)
+        runCatching { searchFocus.requestFocus() }
+        focusSearch = false
+    }
+    fun selectTab(index: Int) {
+        val next = visibleTabs.getOrNull(index) ?: return
+        val again = next == tab && stack.isEmpty()
+        focusManager.clearFocus()
+        selectedTab = next
+        stack = emptyList()
+        focusSearch = next == IosTab.Search && (again || query.isBlank())
+    }
+    // A tap on the status bar, as any iOS scroll view answers: the open tab's list back to its top.
+    androidx.compose.runtime.DisposableEffect(tab) {
+        val observer = platform.Foundation.NSNotificationCenter.defaultCenter.addObserverForName(
+            "LayaScrollToTop", null, platform.Foundation.NSOperationQueue.mainQueue,
+        ) { _ ->
+            if (stack.isEmpty()) {
+                val list = when (tab) {
+                    IosTab.Home -> homeList
+                    IosTab.Explore -> exploreList
+                    IosTab.Radio -> mixesList
+                    IosTab.Library -> libraryList
+                    IosTab.Search -> searchList
+                }
+                scope.launch { list.animateScrollToItem(0) }
+            }
+        }
+        onDispose { platform.Foundation.NSNotificationCenter.defaultCenter.removeObserver(observer) }
+    }
+    val mixesPull = rememberPullToRefreshState()
+    val tabs = remember(visibleTabs) { visibleTabs.map { it.item } }
+    val selectedTabIndex = visibleTabs.indexOf(tab)
     val navBarScroll = rememberFloatingTabBarScrollConnection()
     var barHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
@@ -966,8 +1428,11 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
     LayaTheme(darkTheme = darkTheme, systemFont = systemFont) {
         // The glass samples this layer; opaque like Android's, so it has something to blur.
         val windowBackground = MaterialTheme.colorScheme.background
+        // Melo's colour background behind every page (drawn in its own layer below), inside the layer
+        // the glass samples. iOS's icons all draw the gradient logo.
+        val ambient = com.music.laya.ui.theme.rememberAmbientBackground(com.music.laya.ui.theme.ambientIdleColors(clearIcon = false))
         val appBackdrop = rememberLayerBackdrop(onDraw = remember(windowBackground) { { drawRect(windowBackground); drawContent() } })
-        CompositionLocalProvider(LocalLiquidGlassEnabled provides true, LocalAppBackdrop provides appBackdrop, LocalImageSharer provides IosImageSharer) {
+        CompositionLocalProvider(LocalLiquidGlassEnabled provides true, LocalAppBackdrop provides appBackdrop, LocalImageSharer provides IosImageSharer, com.music.laya.ui.share.LocalVideoSharer provides IosVideoSharer) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 // In landscape the notch and Dynamic Island sit on a side edge; keep pages, tab bar and mini player clear of it.
                 // An unfolded Duo's safe rectangle, which StatusBarHost used to clip the whole view to (IosExpandedPhone).
@@ -975,16 +1440,18 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                     val noPadding = PaddingValues(bottom = barHeight)
                     Box(Modifier.fillMaxSize().layerBackdrop(appBackdrop).nestedScroll(navBarScroll)) {
+                        // In a layer of its own, so its drift redraws only itself, not the pages over it.
+                        com.music.laya.ui.theme.AmbientBackgroundLayer(ambient, Modifier.matchParentSize())
                         // One page of the stack (null: the tab's own page). A function of the page so the page under the
                         // top one can be drawn too, behind a back swipe or a push, as UINavigationController shows it.
                         val pageStates = rememberSaveableStateHolder()
-                        val renderPage: @Composable (IosPage?, Int) -> Unit = { top, tabIndex ->
+                        val renderPage: @Composable (IosPage?, IosTab) -> Unit = { top, pageTab ->
                         // A detail page draws its own header up under the status bar (as Android's edge to edge does), so only the other pages are inset here.
                         // Pages that draw behind the status bar themselves (Android's edge-to-edge detail and Replay).
                         val onDetail = top is IosPage.Detail || top === IosPage.Replay
                         Box(Modifier.fillMaxSize().then(if (onDetail) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars))) {
-                            when (if (top == null) tabIndex else -1) {
-                            -1 -> {
+                            when (pageTab.takeIf { top == null }) {
+                            null -> {
                                 when (top) {
                                     is IosPage.Detail -> key(top) {
                                         var activeShelf by remember { mutableStateOf<HomeShelf?>(null) }
@@ -1024,7 +1491,17 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                                     playSelection(playable, playable.indexOf(picked).coerceAtLeast(0), mixContinuation)
                                                 }
                                             },
-                                            onSongLongPress = { menuSong = it },
+                                            // A row held on one of the account's playlists carries that playlist, so its menu can offer
+                                            // "Remove from playlist" for this exact entry without waiting for a lookup.
+                                            onSongLongPress = { track ->
+                                                menuSong = if (page.type == BrowseType.PLAYLIST && track.setVideoId != null) {
+                                                    track.copy(
+                                                        playbackSource = page.title,
+                                                        playbackSourceId = page.browseId,
+                                                        playbackSourceType = com.music.laya.data.model.PlaybackSourceType.BROWSE,
+                                                    )
+                                                } else track
+                                            },
                                             onSongSwipe = ::swipe,
                                             onShuffle = { songs ->
                                                 if (songs.isNotEmpty()) {
@@ -1035,8 +1512,9 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                             onSectionItemClick = { item ->
                                                 item.browseId?.let { openDetail(it, item.title, item.subtitle, item.thumbnailUrl, BrowseType.ALBUM) }
                                             },
-                                            onArtistClick = { id, name -> openDetail(id, name, "Artist", null, BrowseType.ARTIST) },
+                                            onArtistClick = { id, name -> openDetail(id, name, artistLabel, null, BrowseType.ARTIST) },
                                             onAddSuggested = {}, // needs sign-in
+                                            onDownloadSongs = { songs -> IosDownloads.enqueueAll(songs.filterNot { it.isUnresolvedSpotify }) },
                                             contentPadding = noPadding,
                                             activeShelf = activeShelf,
                                             onActiveShelfChange = { activeShelf = it },
@@ -1061,7 +1539,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                         // Android starts a station off the tapped track; AutoPlay carries on as the radio here.
                                         onPlaySong = { playSelection(listOf(it), 0) },
                                         onOpenArtist = { id, name ->
-                                            if (id != null) openDetail(id, name, "Artist", null, BrowseType.ARTIST)
+                                            if (id != null) openDetail(id, name, artistLabel, null, BrowseType.ARTIST)
                                             else scope.launch {
                                                 YtMusicRepository.search(name, SearchFilter.ARTISTS).getOrNull()
                                                     ?.firstNotNullOfOrNull { (it as? SearchResult.Browse)?.item }
@@ -1106,8 +1584,27 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                                     "Lyrics, buttons, downloads and CarPlay",
                                                 ),
                                                 onHomeLayout = { stack = stack + IosPage.HomeLayout },
-                                                onProxySettings = { IosNative.host?.showProxy() },
+                                                onProxySettings = { showConnectionSetup = true },
                                                 category = category,
+                                                iosPlaybackMode = playbackMode,
+                                                onIosPlaybackModeChange = { mode -> changePlaybackMode(mode) },
+                                                iosProxyScope = proxyMode.ordinal,
+                                                // Read with proxyMode so a change of scope re-asks the native side.
+                                                restartPending = proxyMode.let { native?.proxyRestartPending() == true },
+                                                onQuitApp = native?.let { host -> { host.quitApp() } },
+                                                onIosProxyScopeChange = native?.let { host ->
+                                                    { scope ->
+                                                        val wanted = IosAppProxyMode.entries[scope.coerceIn(0, 2)]
+                                                        catalogProxyNotice = host.setYouTubeProxyMode(wanted)
+                                                            .takeUnless { it == IosCatalogProxyChange.Unchanged }
+                                                        proxyMode = host.savedProxyMode()
+                                                        // Lists only sends the music direct, where YouTube Music blocks
+                                                        // songs in some regions: regular YouTube and lossless play it.
+                                                        if (proxyMode == IosAppProxyMode.ListsOnly) {
+                                                            changePlaybackMode(IosPlaybackMode.REGULAR_YOUTUBE_WITH_ADDONS)
+                                                        }
+                                                    }
+                                                },
                                                 onOpenCategory = { stack = stack + IosPage.SettingsSection(it) },
                                             )
                                         }
@@ -1149,7 +1646,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                         currentSong = song,
                                         isPlaying = player.isPlaying,
                                         onSongClick = { songs, i -> playSelection(songs, i) },
-                                        onSongLongPress = { menuSong = it },
+                                        onSongLongPress = { menuSong = it; menuFromHistory = true },
                                         onSongSwipe = ::swipe,
                                         onRetry = { stack = stack.dropLast(1); openHistory() },
                                         contentPadding = PaddingValues(top = 56.dp, bottom = barHeight),
@@ -1164,39 +1661,97 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                             (platform.UIKit.UIDevice.currentDevice.systemVersion.substringBefore('.').toIntOrNull() ?: 0) >= 18
                                         },
                                     )
+                                    IosPage.YouTubePlaylists -> {
+                                        val title = iosText("YouTube 재생목록", "YouTube playlists")
+                                        var playlists by remember(sessionVersion) { mutableStateOf<UiState<List<ShelfItem>>>(UiState.Loading) }
+                                        var retry by remember { mutableIntStateOf(0) }
+                                        LaunchedEffect(sessionVersion, retry) {
+                                            playlists = UiState.Loading
+                                            try {
+                                                playlists = UiState.Success(IosRegularYouTube.accountPlaylists())
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                throw cancelled
+                                            } catch (failure: Exception) {
+                                                playlists = UiState.Error(friendly(failure))
+                                            }
+                                        }
+                                        // Keep the exact saved playlist IDs already present in the account's Music
+                                        // library too. Opening those cards still uses the direct YouTube playlist reader.
+                                        val savedCards = if (IosNative.host?.regularYouTubeLibraryDirect() == true) {
+                                            (library as? UiState.Success)?.data?.shelves
+                                                ?.firstOrNull { it.title == YtMusicRepository.PLAYLISTS_SHELF }
+                                                ?.items.orEmpty().mapNotNull { item ->
+                                                    val id = item.browseId?.let(IosRegularYouTube::directPlaylistId)
+                                                        ?.takeUnless { it == IosRegularYouTube.LIKED_MUSIC }
+                                                    id?.let { item.copy(browseId = it) }
+                                                }
+                                        } else emptyList()
+                                        val cards = ((playlists as? UiState.Success)?.data.orEmpty() + savedCards).distinctBy { it.browseId }
+                                        val state = if (cards.isNotEmpty()) UiState.Success(cards) else playlists
+                                        when (state) {
+                                            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator()
+                                            }
+                                            is UiState.Error -> Box(Modifier.fillMaxSize().padding(top = 64.dp), contentAlignment = Alignment.TopCenter) {
+                                                MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = { retry++ })
+                                            }
+                                            is UiState.Success -> if (state.data.isEmpty()) {
+                                                Box(Modifier.fillMaxSize().padding(top = 64.dp), contentAlignment = Alignment.TopCenter) {
+                                                    MessageState(stringResource(Res.string.library_empty))
+                                                }
+                                            } else LibraryGridPage(
+                                                shelf = HomeShelf(title, state.data),
+                                                gridState = rememberLazyGridState(),
+                                                onItemClick = ::openShelfItem,
+                                                onItemLongPress = {},
+                                                contentPadding = PaddingValues(top = 56.dp, bottom = barHeight),
+                                            )
+                                        }
+                                    }
                                     is IosPage.ShowAll -> LibraryGridPage(
                                         shelf = top.shelf,
                                         gridState = rememberLazyGridState(),
-                                        onItemClick = { it.toSong()?.let { s -> playSelection(listOf(s), 0) } ?: openShelfItem(it) },
+                                        onItemClick = {
+                                            it.toSong()?.let { s -> playSelection(listOf(s), 0) }
+                                                ?: if (top.shelf.title == YtMusicRepository.PLAYLISTS_SHELF) openLibraryPlaylist(it) else openShelfItem(it)
+                                        },
                                         onItemLongPress = { it.toSong()?.let { s -> menuSong = s } },
                                         contentPadding = PaddingValues(top = 56.dp, bottom = barHeight),
                                     )
                                     null -> Unit
                                 }
                             }
-                            0 -> HomeScreen(
+                            IosTab.Home -> HomeScreen(
                                 state = home,
                                 customizeSections = true,
                                 playlistProfile = homePlaylistProfile,
                                 listState = homeList,
                                 onItemClick = { item, shelfTitle ->
                                     // The tapped card plus the rest of its shelf's tracks as the queue.
+                                    val direct = IosNative.host?.regularYouTubeLibraryDirect() == true &&
+                                        (regularYouTube || homeMusicUnavailable)
                                     val shelf = (home as? UiState.Success)?.data?.firstOrNull { it.title == shelfTitle }
-                                    val tracks = shelf?.items?.songs().orEmpty()
-                                    val tapped = item.toSong()
+                                    val fromDirectRecents = direct && homeMusicUnavailable && shelfTitle == "Recents"
+                                    val shelfTracks = shelf?.items?.songs().orEmpty()
+                                    val tracks = if (fromDirectRecents) shelfTracks.map { it.copy(isRegularYouTube = true) } else shelfTracks
+                                    val tapped = item.toSong()?.let { if (fromDirectRecents) it.copy(isRegularYouTube = true) else it }
+                                    val directPlaylist = item.browseId?.takeIf {
+                                        it == YtMusicRepository.LIKED_MUSIC ||
+                                            shelfTitle == HomeSection.MY_PLAYLIST.english
+                                    }?.takeIf { direct && signedIn }?.let(IosRegularYouTube::directPlaylistId)
                                     when {
-                                        tapped == null -> openShelfItem(item)
+                                        tapped == null -> openShelfItem(if (directPlaylist == null) item else item.copy(browseId = directPlaylist))
                                         else -> playSelection(tracks.ifEmpty { listOf(tapped) },
                                             tracks.indexOfFirst { it.videoId == tapped.videoId }.coerceAtLeast(0))
                                     }
                                 },
                                 onItemLongPress = { it.toSong()?.let { s -> menuSong = s } },
                                 onRetry = { scope.launch { home = UiState.Loading; loadHome() } },
-                                refreshing = false,
-                                onRefresh = { scope.launch { loadHome() } },
+                                refreshing = homeRefreshing,
+                                onRefresh = { scope.launch { homeRefreshing = true; loadHome(); homeRefreshing = false } },
                                 pullState = homePull,
                                 contentPadding = noPadding,
-                                title = "Listen now",
+                                title = iosText("지금 듣기", "Listen now"),
                                 signedIn = signedIn,
                                 onSignIn = { loginGate = true },
                                 currentSong = song,
@@ -1204,8 +1759,27 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                 onLoadMore = ::loadMoreHome,
                                 loadingMore = homePaging || homePending > 0,
                                 recentlyPlayedLoading = recentsLoading,
+                                dials = com.music.laya.ui.home.HomeDialInputs(
+                                    chips = homeChips,
+                                    selectedChip = homeChip,
+                                    onSelectChip = { picked ->
+                                        homeChip = picked
+                                        homeChipJob?.cancel()
+                                        if (picked != null) {
+                                            homeChipShelves = UiState.Loading
+                                            homeChipJob = scope.launch {
+                                                YtMusicRepository.home(picked.params)
+                                                    .onSuccess { homeChipShelves = UiState.Success(it.shelves) }
+                                                    .onFailure { homeChipShelves = UiState.Error(friendly(it)) }
+                                            }
+                                        }
+                                    },
+                                    chipShelves = homeChipShelves,
+                                    library = (library as? UiState.Success)?.data,
+                                    onHistory = if (signedIn) ({ openHistory() }) else null,
+                                ),
                             )
-                            1 -> ExploreScreen(
+                            IosTab.Explore -> ExploreScreen(
                                 state = explore,
                                 listState = exploreList,
                                 onCategoryClick = ::openMood,
@@ -1215,14 +1789,30 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                 pullState = explorePull,
                                 contentPadding = noPadding,
                             )
-                            2 -> LibraryScreen(
+                            IosTab.Radio -> MixesScreen(
+                                title = stringResource(Res.string.radio),
+                                state = mixes,
+                                signedIn = signedIn,
+                                listState = mixesList,
+                                // A mix opens as the playlist it is, as its card does on Home.
+                                onItemClick = ::openShelfItem,
+                                onRetry = { scope.launch { mixes = UiState.Loading; loadMixes() } },
+                                onSignIn = { showLogin = true },
+                                moodStations = moodStations,
+                                refreshing = mixesRefreshing,
+                                onRefresh = { scope.launch { mixesRefreshing = true; loadMixes(); mixesRefreshing = false } },
+                                pullState = mixesPull,
+                                contentPadding = noPadding,
+                            )
+                            IosTab.Library -> LibraryScreen(
                                 signedIn = signedIn,
                                 state = library,
                                 listState = libraryList,
                                 onShelfItemClick = {
                                     if (it.browseId == SPOTIFY_BROWSE_ID) stack = stack + IosPage.Spotify
                                     else if (it.browseId == DOWNLOADS_BROWSE_ID) stack = stack + IosPage.Detail(IosDownloads.page())
-                                    else it.toSong()?.let { s -> playSelection(listOf(s), 0) } ?: openShelfItem(it)
+                                    else if (it.browseId == IosRegularYouTube.LIBRARY_PLAYLISTS) stack = stack + IosPage.YouTubePlaylists
+                                    else it.toSong()?.let { s -> playSelection(listOf(s), 0) } ?: openLibraryPlaylist(it)
                                 },
                                 onShelfItemLongPress = { it.toSong()?.let { s -> menuSong = s } },
                                 onNewPlaylist = {},
@@ -1244,10 +1834,30 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                 contentPadding = noPadding,
                                 onImportSpotifyPlaylist = { if (signedIn) showSpotifyImport = true else loginGate = true },
                                 links = listOfNotNull(
+                                    if (signedIn) LibraryLink(
+                                        item = ShelfItem(
+                                            title = iosText("YouTube 재생목록", "YouTube playlists"),
+                                            subtitle = iosText("일반 YouTube에서 직접 불러오기", "Load directly from YouTube"),
+                                            thumbnailUrl = null,
+                                            videoId = null,
+                                            browseId = IosRegularYouTube.LIBRARY_PLAYLISTS,
+                                        ),
+                                        icon = Icons.Rounded.SmartDisplay,
+                                    ) else null,
+                                    if (signedIn) LibraryLink(
+                                        item = ShelfItem(
+                                            title = iosText("YouTube에서 좋아요 표시한 음악", "Music liked on YouTube"),
+                                            subtitle = iosText("일반 YouTube에서 직접 불러오기", "Load directly from YouTube"),
+                                            thumbnailUrl = null,
+                                            videoId = null,
+                                            browseId = IosRegularYouTube.LIKED_MUSIC,
+                                        ),
+                                        icon = Icons.Rounded.Favorite,
+                                    ) else null,
                                     LibraryLink(
                                         item = ShelfItem(
                                             title = stringResource(Res.string.downloads),
-                                            subtitle = "Downloaded songs",
+                                            subtitle = iosText("다운로드한 곡", "Downloaded songs"),
                                             thumbnailUrl = null,
                                             videoId = null,
                                             browseId = DOWNLOADS_BROWSE_ID,
@@ -1269,23 +1879,23 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                 ),
                                 deviceItems = emptyList(),
                             )
-                            else -> SearchScreen(
+                            IosTab.Search -> SearchScreen(
                                 query = query,
                                 onQueryChange = ::onQueryChange,
-                                filter = filter,
+                                filter = if (searchSource == 3) SearchFilter.ALL else filter,
                                 currentSong = song,
                                 isPlaying = player.isPlaying,
                                 onFilterChange = { filter = it; scope.launch { search() } },
-                                results = results,
-                                loadingMore = searchLoadingMore,
-                                onLoadMore = ::loadMoreSearch,
+                                results = if (searchSource == 3) regularResults else results,
+                                loadingMore = searchSource == 0 && searchLoadingMore,
+                                onLoadMore = { if (searchSource == 0) loadMoreSearch() },
                                 listState = searchList,
-                                scrollResetTrigger = 0,
+                                scrollResetTrigger = if (searchSource == 3) regularSearchCount else 0,
                                 focusRequested = false,
                                 onFocusHandled = {},
                                 onSongClick = { songs, i ->
                                     focusManager.clearFocus()
-                                    songs.getOrNull(i)?.let(::recordSong)
+                                    songs.getOrNull(i)?.takeUnless { it.isRegularYouTube }?.let(::recordSong)
                                     playSelection(songs, i)
                                 },
                                 onSongLongPress = { menuSong = it },
@@ -1305,10 +1915,10 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                     ))
                                     openDetail(it.browseId, it.title, it.subtitle, it.thumbnailUrl, it.type)
                                 },
-                                history = searchHistory,
-                                suggestions = suggestions,
-                                typeaheadResults = typeahead,
-                                onSubmit = { if (searchSource == 2) searchAddons() else scope.launch { search(anonymous = false) } },
+                                history = if (searchSource == 3) emptyList() else searchHistory,
+                                suggestions = if (searchSource == 0) suggestions else emptyList(),
+                                typeaheadResults = if (searchSource == 0) typeahead else emptyList(),
+                                onSubmit = ::submitSearch,
                                 onSuggestionClick = ::searchFor,
                                 onHistoryClick = { e ->
                                     focusManager.clearFocus()
@@ -1325,16 +1935,26 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                 sourceSwitcher = {
                                     SegmentedControl(
                                         options = listOf(
-                                            stringResource(Res.string.search_source_youtube),
+                                            stringResource(Res.string.search_source_yt_music),
                                             stringResource(Res.string.library),
                                             stringResource(Res.string.search_source_addons),
+                                            stringResource(Res.string.search_source_youtube),
                                         ),
                                         selectedIndex = searchSource,
                                         onSelect = {
-                                            searchSource = it
-                                            suggestions = emptyList(); typeahead = emptyList()
-                                            if (it == 0 && query.isNotBlank()) scope.launch { search() }
-                                            if (it == 2 && query.isNotBlank()) searchAddons()
+                                            if (it != searchSource) {
+                                                regularJob?.cancel()
+                                                searchSourceOverride = it
+                                                suggestions = emptyList()
+                                                typeahead = emptyList()
+                                                if (query.isNotBlank()) {
+                                                    when (it) {
+                                                        0 -> scope.launch { search() }
+                                                        2 -> searchAddons()
+                                                        3 -> searchRegularYouTube()
+                                                    }
+                                                }
+                                            }
                                         },
                                     )
                                 },
@@ -1351,6 +1971,8 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                 // The field lives in the top row beside the avatar (below), as in Android's top bar.
                                 showField = false,
                                 topPadding = 60.dp,
+                                showSourceSwitcherWhileSearching = true,
+                                showFilters = searchSource != 3,
                             )
                         }
                             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = barHeight))
@@ -1365,25 +1987,27 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                     ),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (tabIndex == 3) {
+                                    if (pageTab == IosTab.Search) {
                                         SearchField(
                                             query = query,
                                             onQueryChange = ::onQueryChange,
-                                            onSubmit = { if (searchSource == 2) searchAddons() else scope.launch { search(anonymous = false) } },
+                                            onSubmit = ::submitSearch,
                                             placeholder = stringResource(
                                                 when (searchSource) {
                                                     1 -> Res.string.search_library_hint
                                                     2 -> Res.string.search_addons_hint
+                                                    3 -> Res.string.search_regular_youtube_hint
                                                     else -> Res.string.search_hint
                                                 },
                                             ),
                                             modifier = Modifier.weight(1f),
+                                            focusRequester = searchFocus,
                                             trailing = {
                                                 VoiceSearchButton(
                                                     onPartial = ::onQueryChange,
                                                     onResult = { spoken ->
                                                         onQueryChange(spoken)
-                                                        if (searchSource == 2) searchAddons() else scope.launch { search(anonymous = false) }
+                                                        submitSearch()
                                                     },
                                                 )
                                                 IconButton(onClick = { stack = stack + IosPage.Recognize }) {
@@ -1399,13 +2023,17 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                     } else Spacer(Modifier.weight(1f))
                                     IosTopPill(
                                         account = account,
-                                        onHistory = if (tabIndex == 2 && signedIn) ({ openHistory() }) else null,
+                                        onHistory = if (pageTab == IosTab.Library && signedIn) ({ openHistory() }) else null,
                                         onAccount = { stack = stack + IosPage.Settings },
                                     )
                                 }
                             } else {
                                 IconButton(
-                                    onClick = { stack = stack.dropLast(1) },
+                                    // A settings category closes before Settings itself does.
+                                    onClick = {
+                                        val onSettings = stack.lastOrNull() === IosPage.Settings
+                                        if (!(onSettings && com.music.laya.ui.screens.SettingsPages.closePage())) stack = stack.dropLast(1)
+                                    },
                                     modifier = Modifier.align(Alignment.TopStart).then(if (onDetail) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier).padding(8.dp)
                                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), CircleShape),
                                 ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
@@ -1436,14 +2064,13 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                         var shownTop by remember { mutableStateOf(stack.lastOrNull()) }
                         // What is sliding away: the page Back takes off, or the tab being left (page and tab).
                         // (page, tab, index in its stack), the index keeping its saved state's key.
-                        var outgoing by remember { mutableStateOf<Triple<IosPage?, Int, Int>?>(null) }
+                        var outgoing by remember { mutableStateOf<Triple<IosPage?, IosTab, Int>?>(null) }
                         var outgoingIsTab by remember { mutableStateOf(false) }
                         var slideDir by remember { mutableStateOf(1f) }
                         // Search (the last tab, a circle of its own beside the bar) rises over the screen it was opened
                         // from, as a sheet does, and drops away again; the other tabs slide past each other.
-                        val searchTab = 3
                         val pageHeight = this@BoxWithConstraints.constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                        var tabMotion by remember { mutableStateOf(TabMotion.Slide) }
+                        var runningTabMotion by remember { mutableStateOf(TabMotion.Slide) }
                         // Set by the back swipe, which has already slid the page off by the time the stack pops.
                         var swipedOff by remember { mutableStateOf(false) }
                         val tabChange = tab != shownTab
@@ -1457,8 +2084,8 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                             val spring = spring<Float>(dampingRatio = 1f, stiffness = 500f)
                             when {
                                 tab != beforeTab -> {
-                                    val motion = when (searchTab) { tab -> TabMotion.Rise; beforeTab -> TabMotion.Drop; else -> TabMotion.Slide }
-                                    tabMotion = motion
+                                    val motion = tabMotion(from = beforeTab, to = tab)
+                                    runningTabMotion = motion
                                     val direction = if (tab > beforeTab) 1f else -1f
                                     slideDir = direction
                                     outgoing = Triple(before, beforeTab, shownDepth - 1); outgoingIsTab = true
@@ -1467,7 +2094,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                     pageShift.animateTo(if (motion == TabMotion.Drop) pageHeight else 0f, spring)
                                     outgoing = null; outgoingIsTab = false
                                     pageShift.snapTo(0f)
-                                    tabMotion = TabMotion.Slide
+                                    runningTabMotion = TabMotion.Slide
                                 }
                                 depth > shownDepth -> {
                                     outgoing = null
@@ -1492,11 +2119,11 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                         }
                         // The key a page keeps its scroll and other saved state under, so the page under the top one,
                         // and a page Back returns to, come back where they were left.
-                        fun stateKey(page: IosPage?, tabIndex: Int, index: Int) = "$tabIndex/$index/${page?.hashCode() ?: 0}"
+                        fun stateKey(page: IosPage?, pageTab: IosTab, index: Int) = "${pageTab.ordinal}/$index/${page?.hashCode() ?: 0}"
                         @Composable
-                        fun Page(page: IosPage?, tabIndex: Int, index: Int) {
-                            key(stateKey(page, tabIndex, index)) {
-                                pageStates.SaveableStateProvider(stateKey(page, tabIndex, index)) { renderPage(page, tabIndex) }
+                        fun Page(page: IosPage?, pageTab: IosTab, index: Int) {
+                            key(stateKey(page, pageTab, index)) {
+                                pageStates.SaveableStateProvider(stateKey(page, pageTab, index)) { renderPage(page, pageTab) }
                             }
                         }
                         val moving by remember { derivedStateOf { pageShift.value > 0.5f || pageShift.value < -0.5f } }
@@ -1505,9 +2132,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                             tabChange || outgoingIsTab -> {
                                 val out = if (tabChange) Triple(shownTop, shownTab, shownDepth - 1) else outgoing
                                 // On the first frame the effect has not run yet: which motion it will be is read here.
-                                val motion = if (!tabChange) tabMotion else when (searchTab) {
-                                    tab -> TabMotion.Rise; shownTab -> TabMotion.Drop; else -> TabMotion.Slide
-                                }
+                                val motion = if (tabChange) tabMotion(from = shownTab, to = tab) else runningTabMotion
                                 val incoming: @Composable () -> Unit = { Page(stack.lastOrNull(), tab, stack.size - 1) }
                                 val leavingTab: @Composable () -> Unit = { if (out != null) Page(out.first, out.second, out.third) }
                                 when (motion) {
@@ -1602,6 +2227,9 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                 },
                         )
                     }
+                    // AutoMix's artwork transition in the docked mini player, owned here where the queue is known.
+                    val miniAutoMixArtwork = rememberMiniAutoMixArtwork(song, player.queue, player.index)
+                    CompositionLocalProvider(LocalMiniAutoMixArtwork provides miniAutoMixArtwork) {
                     if (duo.active) song?.let { current ->
                         GlassMiniPlayer(
                             song = current,
@@ -1630,8 +2258,8 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                     if (duo.active && song == null) SideEffect { barHeight = 0.dp }
                     if (!duo.active) GlassNavBar(
                         tabs = tabs,
-                        selectedIndex = tab,
-                        onTabSelected = { focusManager.clearFocus(); tab = it; stack = emptyList() },
+                        selectedIndex = selectedTabIndex,
+                        onTabSelected = ::selectTab,
                         scrollConnection = navBarScroll,
                         song = song,
                         isPlaying = player.isPlaying,
@@ -1653,6 +2281,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                 barHeight = with(density) { it.height.toDp() }
                             },
                     )
+                    }
 
                     AnimatedVisibility(
                         visible = !onboardingComplete,
@@ -1674,50 +2303,137 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                     if (loginGate) androidx.compose.material3.AlertDialog(
                         onDismissRequest = { loginGate = false },
                         title = { Text(iosText("로그인", "Sign in")) },
-                        text = { TextButton(onClick = { IosNative.host?.showProxy() }) { Text(iosText("WireGuard / 프록시 설정", "WireGuard / proxy settings")) } },
-                        confirmButton = { TextButton(onClick = { if (IosNative.host?.proxyReady() != false) { loginGate = false; showLogin = true } else IosPlayerHost.showMessage(if (com.music.laya.data.settings.IosCustomization.language.value == "ko") "앱을 다시 열어 프록시 설정을 적용하세요." else "Reopen the app to apply proxy settings.") }) { Text(iosText("Google 로그인", "Google sign-in")) } },
+                        text = { TextButton(onClick = { loginGate = false; showWireGuardSheet = true }) { Text(iosText("WireGuard / 프록시 설정", "WireGuard / proxy settings")) } },
+                        confirmButton = { TextButton(onClick = { if (IosNative.host?.proxyReady() != false) { loginGate = false; showLogin = true } else catalogProxyNotice = IosCatalogProxyChange.RestartRequired }) { Text(iosText("Google 로그인", "Google sign-in")) } },
                         dismissButton = { TextButton(onClick = { loginGate = false }) { Text(iosText("취소", "Cancel")) } },
                     )
+                    catalogProxyNotice?.let { notice ->
+                        val needsSetup = notice == IosCatalogProxyChange.NeedsSetup
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { catalogProxyNotice = null },
+                            title = { Text(
+                                if (needsSetup) iosText("프록시 연결 설정", "Set up a proxy connection")
+                                else iosText("앱 재시작 필요", "Restart required"),
+                            ) },
+                            text = { Text(
+                                when {
+                                    needsSetup -> iosText(
+                                        "목록을 프록시로 불러오려면 WireGuard 프로필을 가져오거나 프록시 서버를 저장하세요.",
+                                        "Import a WireGuard profile or save a proxy server to load lists through it.",
+                                    )
+                                    proxyMode == IosAppProxyMode.ListsOnly -> iosText(
+                                        "Laya를 완전히 닫았다가 다시 열면 목록을 프록시로 불러옵니다.",
+                                        "Fully close and reopen Laya to load lists through the proxy.",
+                                    )
+                                    proxyMode == IosAppProxyMode.AllTraffic -> iosText(
+                                        "Laya를 완전히 닫았다가 다시 열면 모든 요청이 프록시를 거칩니다.",
+                                        "Fully close and reopen Laya to send everything through the proxy.",
+                                    )
+                                    else -> iosText(
+                                        "Laya를 완전히 닫았다가 다시 열면 앱 프록시가 꺼집니다.",
+                                        "Fully close and reopen Laya to turn off the app proxy.",
+                                    )
+                                },
+                            ) },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    catalogProxyNotice = null
+                                    if (needsSetup) IosNative.host?.showProxy() else IosNative.host?.quitApp()
+                                }) { Text(if (needsSetup) iosText("프록시 설정", "Proxy settings") else iosText("앱 종료", "Quit app")) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { catalogProxyNotice = null }) { Text(iosText("나중에", "Later")) }
+                            },
+                        )
+                    }
                     if (showLanguage) IosLanguagePicker { showLanguage = false }
+                    if (proxyCrashNotice) androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { proxyCrashNotice = false },
+                        title = { Text(iosText("프록시를 껐어요", "The proxy was turned off")) },
+                        text = { Text(iosText(
+                            "프록시를 켠 채로 앱이 연달아 꺼져서, 앱을 쓸 수 있게 프록시를 껐어요. 서버 주소와 포트, 계정을 확인한 뒤 다시 켜 주세요.",
+                            "The app kept closing at launch with the proxy on, so the proxy was turned off. Check the server, port and account, then turn it on again.",
+                        )) },
+                        confirmButton = { TextButton(onClick = { proxyCrashNotice = false; showConnectionSetup = true }) { Text(iosText("연결 설정", "Connection settings")) } },
+                        dismissButton = { TextButton(onClick = { proxyCrashNotice = false }) { Text(iosText("닫기", "Close")) } },
+                    )
+                    if (showWireGuardSheet) IosWireGuardImportSheet(
+                        onDismiss = {
+                            showWireGuardSheet = false
+                            native?.let { proxyMode = it.savedProxyMode() }
+                        },
+                    )
+                    // The connection step of the welcome, opened over the app from settings.
+                    if (showConnectionSetup) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF1C1C1E), Color.Black)))
+                                .pointerInput(Unit) {}
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
+                                .padding(horizontal = 24.dp),
+                        ) {
+                            Column(Modifier.fillMaxSize()) {
+                                Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                    androidx.compose.material3.IconButton(onClick = {
+                                        showConnectionSetup = false
+                                        native?.let { proxyMode = it.savedProxyMode() }
+                                    }) {
+                                        androidx.compose.material3.Icon(
+                                            Icons.AutoMirrored.Rounded.ArrowBack, iosText("닫기", "Close"), tint = Color.White,
+                                        )
+                                    }
+                                }
+                                IosProxyWelcome(autoContinue = false) {
+                                    showConnectionSetup = false
+                                    native?.let { proxyMode = it.savedProxyMode() }
+                                }
+                            }
+                        }
+                    }
                     menuSong?.let { held ->
                         val pinnedOriginals by IosOriginalVersion.pinned.collectAsState()
                         val logShareError = iosText("재생 로그를 공유할 수 없어요", "Could not share the playback log")
                         // As Android's menu: a row from search, recents or a feed is looked up as the menu opens.
-                        var menuLinks by remember(held.videoId) { mutableStateOf<Song?>(null) }
-                        LaunchedEffect(held.videoId) {
-                            if (held.needsLinks()) menuLinks = YtMusicRepository.trackLinks(held.videoId).getOrNull()
+                        var menuLinks by remember(held.videoId, held.isRegularYouTube) { mutableStateOf<Song?>(null) }
+                        LaunchedEffect(held.videoId, held.isRegularYouTube, regularYouTube) {
+                            if (!regularYouTube && !held.isRegularYouTube && held.needsLinks()) menuLinks = YtMusicRepository.trackLinks(held.videoId).getOrNull()
                         }
                         val m = remember(held, menuLinks) { held.withLinks(menuLinks) }
                         IosSongMenu(
                             song = m,
                             onDismiss = { menuSong = null },
+                            playlistOwned = m.playbackSourceId?.let { playlistOwnership[it] },
                             onCollectionChanged = {
                                 scope.launch { loadLibrary() }
                                 val current = stack.lastOrNull() as? IosPage.Detail
                                 if (current != null) scope.launch {
-                                    val updated = loadDetail(current.page)
+                                    val updated = loadDetailWithOwnership(current.page)
                                     stack = stack.map { if (it === current) IosPage.Detail(updated) else it }
                                 }
                             },
                             onPlayNext = { player.playNext(m) },
                             onAddToQueue = { player.addToQueue(m) },
+                            onStartRadio = if (m.isRegularYouTube) null else ({ startRadio(m) }),
                             // Pushed over whatever is under the player, which closes so the page is seen.
                             onOpenAlbum = { sheetMotion.close(); openDetail(it, m.albumName ?: m.title, m.artist, m.thumbnailUrl, BrowseType.ALBUM) },
-                            onOpenArtist = { sheetMotion.close(); openDetail(it, m.artist, "Artist", null, BrowseType.ARTIST) },
-                            liked = if (signedIn) isLiked(m.videoId) else null,
+                            onOpenArtist = { openSongArtist(m, it, m.artist) },
+                            liked = if (signedIn && !m.isRegularYouTube) isLiked(m.videoId) else null,
                             onToggleLike = { toggleLike(m.videoId) },
-                            disliked = if (signedIn) isDisliked(m.videoId) else null,
+                            disliked = if (signedIn && !m.isRegularYouTube) isDisliked(m.videoId) else null,
                             onToggleDislike = { toggleDislike(m.videoId) },
-                            onAddToPlaylist = if (signedIn) ({ playlistTarget = m }) else null,
+                            onAddToPlaylist = if (signedIn && !m.isRegularYouTube) ({ playlistTarget = m }) else null,
                             onSongInfo = { infoTarget = m },
+                            onRemoveFromHistory = if (menuFromHistory && YtMusicRepository.canRemoveFromHistory(m.videoId)) {
+                                { removeFromHistory(listOf(m)) }
+                            } else null,
                             // Android: sleep timer and Copy log are the player menu's own rows.
                             sleepStatus = player.sleepMinutes?.let { "$it min" } ?: if (player.sleepAfterTrack) "End of track" else null,
                             onSleepTimer = if (nowPlayingOpen) ({ sleepPicker = true }) else null,
-                            onRevertToOriginal = if (nowPlayingOpen && m.videoId == song?.videoId && player.playingFromSource &&
+                            onRevertToOriginal = if (player.allowsAddons(m) && nowPlayingOpen && m.videoId == song?.videoId && player.playingFromSource &&
                                 m.videoId !in pinnedOriginals && IosDownloads.fileUrl(m.videoId) == null
                             ) ({ player.revertToOriginal() }) else null,
-                            onUpgradeQuality = if (nowPlayingOpen && m.videoId == song?.videoId && IosDownloads.fileUrl(m.videoId) == null &&
-                                (m.videoId in pinnedOriginals || (!player.playingFromSource && SourceResolver.canSubstituteForYouTube()))
+                            onUpgradeQuality = if (player.allowsAddons(m) && nowPlayingOpen && m.videoId == song?.videoId && IosDownloads.fileUrl(m.videoId) == null &&
+                                (m.videoId in pinnedOriginals || (!player.playingFromSource && player.canSubstitute(m)))
                             ) ({ player.upgradeQuality() }) else null,
                             upgradeInProgress = player.upgrading,
                             onCopyLog = if (nowPlayingOpen) ({
@@ -1731,6 +2447,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                         )
                     }
                     playlistTarget?.let { IosPlaylistPicker(it, onDismiss = { playlistTarget = null }, notify = IosPlayerHost::showMessage) }
+                    queuePlaylistSongs?.let { IosPlaylistPicker(it, onDismiss = { queuePlaylistSongs = null }, notify = IosPlayerHost::showMessage) }
                     infoTarget?.let { IosSongInfoDialog(it, onDismiss = { infoTarget = null }) }
                     if (sleepPicker) IosSleepTimerDialog(player, onDismiss = { sleepPicker = false })
                     testSheet?.let { which ->
@@ -1818,10 +2535,10 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                         repeatMode = repeat,
                                         shuffleEnabled = shuffle,
                                         autoplayEnabled = autoplay,
-                                        signedIn = signedIn,
+                                        signedIn = signedIn && !song.isRegularYouTube,
                                         accountName = account?.name,
                                         likeStatus = if (isLiked(song.videoId)) LikeStatus.LIKE else LikeStatus.INDIFFERENT,
-                                        onToggleLike = { toggleLike(song.videoId) },
+                                        onToggleLike = { if (!song.isRegularYouTube) toggleLike(song.videoId) },
                                         onPlayPause = player::togglePlayPause,
                                         onNext = player::next,
                                         onPrevious = player::previous,
@@ -1835,23 +2552,20 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                                         onRemoveFromQueue = player::removeAt,
                                         onMoveInQueue = player::move,
                                         onClearQueue = player::clearUserQueue,
+                                        queueActions = remember(player, signedIn) {
+                                            QueueActions(
+                                                remove = { player.removeEntries(it) },
+                                                undo = { player.undoRemoval(it) },
+                                                moveToUserQueue = { player.moveToUserQueue(it) },
+                                                addToPlaylist = if (signedIn) ({ queuePlaylistSongs = it }) else null,
+                                            )
+                                        },
                                         onOpenMenu = { menuSong = song },
                                         onOpenAlbum = { id ->
                                             sheetMotion.close()
                                             openDetail(id, song.albumName.orEmpty(), song.artist, song.thumbnailUrl, BrowseType.ALBUM)
                                         },
-                                        // As Android: YouTube doesn't link every credited artist (on a two-artist track only the
-                                        // first), so the rest go by name, opening only an exact match rather than a stranger.
-                                        onOpenArtist = { id, name ->
-                                            sheetMotion.close()
-                                            val known = id ?: song.artistId?.takeIf { name == song.artist }
-                                            if (known != null) openDetail(known, name, "Artist", null, BrowseType.ARTIST)
-                                            else scope.launch {
-                                                YtMusicRepository.findArtistPageId(name).getOrNull()
-                                                    ?.let { openDetail(it, name, "Artist", null, BrowseType.ARTIST) }
-                                                    ?: IosPlayerHost.showMessage("Couldn't find $name")
-                                            }
-                                        },
+                                        onOpenArtist = { id, name -> openSongArtist(song, id, name, fromPlayer = true) },
                                         onOpenPlaybackSource = {},
                                         onListenTogether = {
                                             sheetMotion.close()
@@ -1908,6 +2622,13 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                             verifying = null
                         })
                     }
+                    reverifying?.let { (provider, configId) ->
+                        IosLosslessVerifyScreen(provider, onClose = {
+                            com.music.laya.data.sources.LosslessSource.reverifyFinished(configId, provider.session.verified.value)
+                            reverifying = null
+                            offerReverify() // the other provider, when both lapsed
+                        })
+                    }
                     if (showSpotifyLogin) IosSpotifyLoginScreen(onClose = { showSpotifyLogin = false })
                     if (showSpotifyImport) IosSpotifyImportDialog(
                         onImported = { id, name, count ->
@@ -1924,8 +2645,8 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                 if (duo.active && onboardingComplete && !nowPlayingOpen) Box(Modifier.fillMaxSize()) {
                     GlassTabRail(
                         tabs = tabs,
-                        selectedIndex = tab,
-                        onTabSelected = { focusManager.clearFocus(); tab = it; stack = emptyList() },
+                        selectedIndex = selectedTabIndex,
+                        onTabSelected = ::selectTab,
                         modifier = Modifier.align(if (duo.railOnRight) Alignment.BottomEnd else Alignment.BottomStart)
                             .windowInsetsPadding(com.music.laya.ui.components.floatingBarInsets)
                             .padding(
@@ -1949,5 +2670,28 @@ private fun Song.withLinks(extra: Song?): Song =
     if (extra == null || extra.videoId != videoId) this
     else copy(artistId = artistId ?: extra.artistId, albumId = albumId ?: extra.albumId, albumName = albumName ?: extra.albumName)
 
-/** How a tab change moves: tabs slide past each other; Search rises over the screen and drops away again. */
+private enum class IosTab(val item: BottomTab) {
+    Home(BottomTab("Home", Icons.Filled.Home)),
+    Explore(BottomTab("Explore", Icons.Filled.Explore)),
+    Radio(BottomTab("Radio", Icons.Filled.Radio)),
+    Library(BottomTab("Library", Icons.Filled.LibraryMusic)),
+    Search(BottomTab("Search", Icons.Filled.Search));
+
+    val isDiscovery: Boolean get() = this == Explore || this == Radio
+}
+
 private enum class TabMotion { Slide, Rise, Drop }
+
+private fun tabMotion(from: IosTab, to: IosTab): TabMotion = when {
+    to == IosTab.Search -> TabMotion.Rise
+    from == IosTab.Search -> TabMotion.Drop
+    else -> TabMotion.Slide
+}
+
+/** Whether Home has loaded enough for the launch splash to open onto it (see ColdStartSplash's waitFor). */
+internal object IosSplashGate {
+    val ready = kotlinx.coroutines.flow.MutableStateFlow(false)
+}
+
+/** Longer than a tab switch's spring (stiffness 500, no bounce), so Search's field has settled in place. */
+private const val SEARCH_FOCUS_AFTER_MS = 600L

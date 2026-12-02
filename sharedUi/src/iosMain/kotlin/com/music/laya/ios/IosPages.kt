@@ -1,5 +1,8 @@
 package com.music.laya.ios
 
+import androidx.compose.runtime.LaunchedEffect
+import com.music.laya.ui.components.ExplicitSongTitle
+import com.music.laya.data.aifilter.AiSongs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -67,9 +71,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.jetbrains.compose.resources.getString
 import com.music.laya.sharedui.resources.no_internet_connection
+import com.music.laya.sharedui.resources.network_blocked_by_google
+import com.music.laya.sharedui.resources.request_failed_status
 import com.music.laya.sharedui.resources.something_went_wrong
 import io.ktor.client.engine.darwin.DarwinHttpRequestException
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.ResponseException
 import com.music.laya.sharedui.resources.Res
 import com.music.laya.data.settings.AppSettings
 import com.music.laya.sharedui.resources.connected
@@ -147,10 +154,30 @@ import com.music.laya.ui.utils.guardSheetFromContentTouches
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.popoverPresentationController
 import platform.UIKit.UIApplication
+import com.music.laya.sharedui.resources.add_to_playlist
+import com.music.laya.sharedui.resources.remove_from_history
+import com.music.laya.sharedui.resources.add_to_queue
+import com.music.laya.sharedui.resources.copy_log
+import com.music.laya.sharedui.resources.dislike
+import com.music.laya.sharedui.resources.like
+import com.music.laya.sharedui.resources.no_tracks_here
+import com.music.laya.sharedui.resources.nothing_to_explore
+import com.music.laya.sharedui.resources.open_album
+import com.music.laya.sharedui.resources.open_artist
+import com.music.laya.sharedui.resources.play_next
+import com.music.laya.sharedui.resources.remove_from_liked
+import com.music.laya.sharedui.resources.revert_to_original
+import com.music.laya.sharedui.resources.share
+import com.music.laya.sharedui.resources.sleep_timer
+import com.music.laya.sharedui.resources.song_info
+import com.music.laya.sharedui.resources.undo_dislike
+import com.music.laya.sharedui.resources.upgrade_quality
 
 /** A pushed page: an album / artist / playlist, or a mood / genre's playlists. */
 internal sealed interface IosPage {
-    class Detail(val page: DetailPage) : IosPage
+    class Detail(page: DetailPage) : IosPage {
+        var page by mutableStateOf(page)
+    }
     class Mood(val item: MoodGenre, val shelves: UiState<List<HomeShelf>>) : IosPage
     data object Customization : IosPage
     data object Settings : IosPage
@@ -158,6 +185,7 @@ internal sealed interface IosPage {
     data object HomeLayout : IosPage
     data object Account : IosPage
     data object Spotify : IosPage
+    data object YouTubePlaylists : IosPage
     data object Equalizer : IosPage
     data object Sources : IosPage
     data object ListenTogether : IosPage
@@ -179,23 +207,40 @@ internal fun loadingPage(browseId: String, title: String, subtitle: String, thum
     DetailPage(browseId, title, subtitle, thumb, UiState.Loading, browseTypeOf(browseId, type))
 
 /** Android's MainViewModel.friendly: a dropped connection reads "No internet connection", not NSURLError's dump. */
-internal suspend fun friendly(e: Throwable): String = when {
-    generateSequence(e) { it.cause }.any { it is DarwinHttpRequestException || it is HttpRequestTimeoutException } ->
-        getString(Res.string.no_internet_connection)
-    else -> e.message ?: getString(Res.string.something_went_wrong)
+internal suspend fun friendly(e: Throwable): String {
+    val chain = generateSequence(e) { it.cause }.toList()
+    if (chain.any { it is DarwinHttpRequestException || it is HttpRequestTimeoutException }) {
+        return getString(Res.string.no_internet_connection)
+    }
+    val message = e.message.orEmpty()
+    val status = chain.firstNotNullOfOrNull { (it as? ResponseException)?.response?.status?.value }
+        ?: HTTP_STATUS.find(message)?.groupValues?.get(1)?.toIntOrNull()
+    // Google's "unusual traffic" page (#23): a shared VPN or proxy address flagged as a bot, answered with 403 or
+    // 429 and a whole HTML page, which used to be shown as is. It lifts by itself, or with another server.
+    // A 403 with a JSON body is something else (a session, a region), so only the page or the wording counts.
+    val page = "<html" in message.lowercase()
+    if (status == 429 || BLOCKED.containsMatchIn(message) || (status == 403 && page)) {
+        return getString(Res.string.network_blocked_by_google)
+    }
+    // Any other answer that is a web page, not an error message: its status, not its markup.
+    if (page) return getString(Res.string.request_failed_status, status ?: 0)
+    return message.ifBlank { getString(Res.string.something_went_wrong) }
 }
+
+private val HTTP_STATUS = Regex("""invalid: (\d{3})""")
+private val BLOCKED = Regex("automated queries|unusual traffic|/sorry/", RegexOption.IGNORE_CASE)
 
 /**
  * Fills a [loadingPage] — the same two calls MainViewModel.openDetail makes.
  * ponytail: first page of tracks only (openDetail follows the continuation), no device-local or Spotify pages.
  */
-internal suspend fun loadDetail(base: DetailPage): DetailPage {
+internal suspend fun loadDetail(base: DetailPage, onPlaylistOwnership: (Boolean) -> Unit = {}): DetailPage {
     val fallback = base.thumbnailUrl
     fun List<Song>.withArt(art: String?) = if (art == null) this else map { if (it.thumbnailUrl == null) it.copy(thumbnailUrl = art) else it }
     return if (base.type == BrowseType.ARTIST) {
         YtMusicRepository.artistPage(base.browseId).fold({ p ->
             base.copy(
-                songs = if (p.songs.isEmpty()) UiState.Error("No tracks here") else UiState.Success(p.songs.withArt(fallback ?: p.thumbnailUrl)),
+                songs = if (p.songs.isEmpty()) UiState.Error(getString(Res.string.no_tracks_here)) else UiState.Success(p.songs.withArt(fallback ?: p.thumbnailUrl)),
                 sections = p.sections,
                 thumbnailUrl = p.thumbnailUrl ?: fallback,
                 title = p.name ?: base.title,
@@ -208,9 +253,10 @@ internal suspend fun loadDetail(base: DetailPage): DetailPage {
         }, { base.copy(songs = UiState.Error(friendly(it))) })
     } else {
         YtMusicRepository.browseSongs(base.browseId).fold({ p ->
+            p.owned?.let(onPlaylistOwnership)
             val header = p.header
             base.copy(
-                songs = if (p.songs.isEmpty()) UiState.Error("No tracks here") else UiState.Success(p.songs.withArt(fallback ?: header?.thumbnailUrl)),
+                songs = if (p.songs.isEmpty()) UiState.Error(getString(Res.string.no_tracks_here)) else UiState.Success(p.songs.withArt(fallback ?: header?.thumbnailUrl)),
                 suggestedSongs = p.suggested.withArt(fallback ?: header?.thumbnailUrl),
                 continuation = p.continuation,
                 description = p.description,
@@ -266,7 +312,7 @@ internal suspend fun loadSpotifyPage(browseId: String, update: ((DetailPage) -> 
 
 internal suspend fun loadMood(item: MoodGenre): UiState<List<HomeShelf>> =
     YtMusicRepository.moodGenreShelves(item.browseId, item.params).fold(
-        { if (it.isEmpty()) UiState.Error("Nothing to explore") else UiState.Success(it) },
+        { if (it.isEmpty()) UiState.Error(getString(Res.string.nothing_to_explore)) else UiState.Success(it) },
         { UiState.Error(friendly(it)) },
     )
 
@@ -279,6 +325,8 @@ internal fun IosSongMenu(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onOpenAlbum: (String) -> Unit,
+    /** Null hides the row. */
+    onStartRadio: (() -> Unit)? = null,
     onOpenArtist: (String) -> Unit,
     /** Null hides the row (signed out). */
     liked: Boolean? = null,
@@ -299,14 +347,21 @@ internal fun IosSongMenu(
     /** Greys the row out while the lookup runs; the player's seekbar label says "Upgrading quality". */
     upgradeInProgress: Boolean = false,
     onCollectionChanged: () -> Unit = {},
+    /** Whether the playlist the track plays from is the account's own, when already known: the removal row shows at once. */
+    playlistOwned: Boolean? = null,
+    /** History page only, as Android's: take the track off the account's history. */
+    onRemoveFromHistory: (() -> Unit)? = null,
 ) {
     @Composable
-    fun Action(icon: ImageVector, label: String, onClick: () -> Unit) = ListItem(
+    fun ActionRow(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) = ListItem(
         headlineContent = { Text(label) },
         leadingContent = { Icon(icon, null) },
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-        modifier = Modifier.clickable { onDismiss(); onClick() },
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
     )
+    @Composable
+    fun Action(icon: ImageVector, label: String, onClick: () -> Unit) =
+        ActionRow(icon, label) { onDismiss(); onClick() }
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // No sheet insets (the Column pads the home indicator itself). Material3 1.10 pads by the top safe area less the
     // sheet's offset, so a tall menu reaching the status bar grew, rose, grew again up to the top, and jumped under a drag.
@@ -324,8 +379,12 @@ internal fun IosSongMenu(
             Modifier.guardSheetFromContentTouches(sheetState, partialHeight = true).heightIn(max = maxHeight)
                 .navigationBarsPadding().verticalScroll(rememberScrollState()),
         ) {
+            LaunchedEffect(song.videoId) { AiSongs.request(listOf(song.videoId)) }
             ListItem(
-                headlineContent = { Text(song.title, maxLines = 1) },
+                // The shared title, so an AI-generated song carries its badge here as in the queue.
+                headlineContent = {
+                    ExplicitSongTitle(song, MaterialTheme.typography.bodyLarge, androidx.compose.material3.LocalContentColor.current)
+                },
                 supportingContent = { Text(song.artist, maxLines = 1) },
                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
             )
@@ -338,18 +397,25 @@ internal fun IosSongMenu(
                     modifier = Modifier.clickable(enabled = !upgradeInProgress) { onDismiss(); it() },
                 )
             }
-            liked?.let { Action(if (it) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (it) "Remove from liked" else "Like", onToggleLike) }
+            liked?.let { Action(if (it) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (it) iosText("좋아요 취소", "Remove from liked") else iosText("좋아요", "Like"), onToggleLike) }
             disliked?.let { Action(if (it) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt, if (it) iosText("싫어요 취소", "Undo dislike") else iosText("싫어요", "Dislike"), onToggleDislike) }
             onAddToPlaylist?.let { Action(Icons.AutoMirrored.Rounded.PlaylistAdd, iosText("플레이리스트에 추가", "Add to playlist"), it) }
-            IosRemovalActions(song, onCollectionChanged, onDismiss)
-            DownloadRow(song)
+            onRemoveFromHistory?.let { Action(Icons.Rounded.History, iosText("기록에서 삭제", "Remove from history"), it) }
+            IosRemovalActions(song, playlistOwned, onCollectionChanged, onDismiss) { icon, label, enabled, onClick ->
+                ActionRow(icon, label, enabled, onClick)
+            }
+            if (!song.isRegularYouTube) DownloadRow(song)
             Action(Icons.AutoMirrored.Rounded.PlaylistPlay, iosText("다음에 재생", "Play next"), onPlayNext)
             Action(Icons.AutoMirrored.Rounded.QueueMusic, iosText("재생 대기 목록에 추가", "Add to queue"), onAddToQueue)
+            onStartRadio?.let { Action(Icons.Rounded.Radio, iosText("라디오 시작", "Start radio"), it) }
             song.albumId?.let { id -> Action(Icons.Rounded.Album, iosText("앨범 보기", "Open album")) { onOpenAlbum(id) } }
             song.artistId?.let { id -> Action(Icons.Rounded.Person, iosText("아티스트 보기", "Open artist")) { onOpenArtist(id) } }
             onSongInfo?.let { Action(Icons.Rounded.Info, iosText("곡 정보", "Song info"), it) }
-            onSleepTimer?.let { Action(Icons.Rounded.Bedtime, sleepStatus?.let { s -> "Sleep timer · $s" } ?: "Sleep timer", it) }
-            Action(Icons.Rounded.Share, iosText("공유", "Share")) { shareText("https://music.youtube.com/watch?v=${song.videoId}") }
+            onSleepTimer?.let { Action(Icons.Rounded.Bedtime, iosText("취침 타이머", "Sleep timer").let { label -> sleepStatus?.let { s -> "$label · $s" } ?: label }, it) }
+            Action(Icons.Rounded.Share, iosText("공유", "Share")) {
+                val host = if (song.isRegularYouTube) "www.youtube.com" else "music.youtube.com"
+                shareText("https://$host/watch?v=${song.videoId}")
+            }
             onCopyLog?.let { Action(Icons.Rounded.BugReport, iosText("로그 복사", "Copy log"), it) }
             onSharePlaybackLog?.let { Action(Icons.Rounded.BugReport, iosText("곡 재생 로그 공유", "Share playback log"), it) }
         }

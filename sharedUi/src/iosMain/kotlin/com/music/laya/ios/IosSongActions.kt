@@ -39,10 +39,33 @@ import platform.Foundation.writeToFile
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.UIKit.UIPasteboard
+import com.music.laya.sharedui.resources.Res
+import com.music.laya.sharedui.resources.add_to_playlist
+import com.music.laya.sharedui.resources.add_to_playlist_failed
+import com.music.laya.sharedui.resources.added_to_named_playlist
+import com.music.laya.sharedui.resources.after_this_song
+import com.music.laya.sharedui.resources.cancel
+import com.music.laya.sharedui.resources.done
+import com.music.laya.sharedui.resources.loading
+import com.music.laya.sharedui.resources.minute_count
+import com.music.laya.sharedui.resources.no_playlists
+import com.music.laya.sharedui.resources.sleep_timer
+import com.music.laya.sharedui.resources.song_info
+import com.music.laya.sharedui.resources.song_info_album
+import com.music.laya.sharedui.resources.song_info_comments
+import com.music.laya.sharedui.resources.song_info_likes
+import com.music.laya.sharedui.resources.song_info_release_date
+import com.music.laya.sharedui.resources.song_info_views
+import com.music.laya.sharedui.resources.turn_off_timer
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 /** Android's "Copy log": the same TrackLog export (header, NerdStats, the track's resolver/source/player lines) on the pasteboard. Returns the line count. */
 internal suspend fun copyTrackLog(song: Song): Int {
-    val text = TrackLog.forTrack(song, NerdStats.current.value)
+    // The Dynamic Island / lock screen association goes along: why tapping it may not open Laya (#27).
+    val text = TrackLog.forTrack(song, NerdStats.current.value) +
+        (IosNative.host?.let { "\n${it.proxyRoutingDiagnostics()}\n\n${it.nowPlayingDiagnostics()}\n" } ?: "")
     UIPasteboard.generalPasteboard.string = text
     return text.lines().count()
 }
@@ -98,11 +121,11 @@ internal fun IosSongInfoDialog(song: Song, onDismiss: () -> Unit) {
                 Text(song.artist)
                 if (info == null) Text(iosText("불러오는 중…", "Loading…"))
                 else listOf(
-                    "Album" to (info?.album ?: song.albumName),
-                    "Release date" to (info?.releaseDate ?: info?.releaseYear),
-                    "Views" to info?.views?.let(::compactCount),
-                    "Likes" to info?.likes,
-                    "Comments" to info?.comments,
+                    stringResource(Res.string.song_info_album) to (info?.album ?: song.albumName),
+                    stringResource(Res.string.song_info_release_date) to (info?.releaseDate ?: info?.releaseYear),
+                    stringResource(Res.string.song_info_views) to info?.views?.let(::compactCount),
+                    stringResource(Res.string.song_info_likes) to info?.likes,
+                    stringResource(Res.string.song_info_comments) to info?.comments,
                 ).forEach { (k, v) ->
                     ListItem(
                         headlineContent = { Text(iosLabel(k)) },
@@ -118,7 +141,12 @@ internal fun IosSongInfoDialog(song: Song, onDismiss: () -> Unit) {
 
 /** Lists the account's playlists (the call Android's picker makes) and adds [song] to the tapped one. */
 @Composable
-internal fun IosPlaylistPicker(song: Song, onDismiss: () -> Unit, notify: (String) -> Unit) {
+internal fun IosPlaylistPicker(song: Song, onDismiss: () -> Unit, notify: (String) -> Unit) =
+    IosPlaylistPicker(listOf(song), onDismiss, notify)
+
+/** The same picker for many tracks — the queue's selection. */
+@Composable
+internal fun IosPlaylistPicker(songs: List<Song>, onDismiss: () -> Unit, notify: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var query by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
     val playlists by produceState<List<UserPlaylist>?>(null) { value = YtMusicRepository.userPlaylists().getOrDefault(emptyList()) }
@@ -134,7 +162,7 @@ internal fun IosPlaylistPicker(song: Song, onDismiss: () -> Unit, notify: (Strin
                     PickRow(p.title) {
                         onDismiss()
                         scope.launch {
-                            YtMusicRepository.addToPlaylist(p.playlistId, listOf(song.videoId))
+                            YtMusicRepository.addToPlaylist(p.playlistId, songs.map { it.videoId }.distinct())
                                 .onSuccess { notify(if (com.music.laya.data.settings.IosCustomization.language.value == "ko") "${p.title}에 추가했습니다" else "Added to ${p.title}") }
                                 .onFailure { notify(if (com.music.laya.data.settings.IosCustomization.language.value == "ko") "${p.title}에 추가하지 못했습니다" else "Couldn't add to ${p.title}") }
                         }

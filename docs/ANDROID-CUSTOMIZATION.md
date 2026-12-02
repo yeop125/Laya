@@ -1,6 +1,6 @@
 # Laya Android customization port
 
-Android changes live on `android-ios-parity`; this work does not publish an Android release or replace the iOS IPA.
+For the current iOS beta integration, feature audit and validation, see [Android beta parity](ANDROID-BETA-PARITY.md). This document also records the earlier Android customization port.
 
 ## Behavior
 
@@ -19,7 +19,7 @@ Android changes live on `android-ios-parity`; this work does not publish an Andr
 
 - Direct, built-in userspace WireGuard, HTTP, HTTPS (TLS to the proxy) and SOCKS5. The first-run page precedes name entry and has direct `.conf` import and the same settings entry used in the app. An imported/configured profile skips that page after full process restart.
 - Adapted from our BitChord Android implementation. `.conf` validation is native; storage uses AndroidKeyStore AES-GCM and no-backup storage. Import and mode changes restart the full process, rather than only recreating an activity.
-- App startup fixes one route before creating shared clients. API, Media3 streams, normal downloads, Coil and module HTTP clients inherit that route. TLS-to-proxy verifies the proxy hostname independently of the target origin.
+- App startup freezes the route and scope before creating shared clients. Everything proxies catalogue and media; Lists only proxies the catalogue while media resolution and bytes stay direct; Off uses direct connections. TLS-to-proxy verifies the proxy hostname independently of the target origin.
 - Chromium is a separate transport. `AppProxyWebView.prepare()` checks that saved and active settings agree and applies AndroidX WebKit `ProxyController` before the Google page is loaded. Unsupported providers, blocked native startup and stale settings prevent login rather than loading directly.
 - WireGuard's local proxy remains authenticated. The WebView auth handler only answers the exact loopback host and WireGuard realm, not origin authentication challenges. Provider support for proxy 407 callbacks and live Google authentication/remote peer egress require device verification. There is no system VPN or claim of an OS-wide kill switch.
 - Native source/Go/NDK pin and library hashes: `ANDROID-WIREGUARD-PROVENANCE.json`. Rebuild with `ANDROID_HOME=… bash scripts/build-android-wireguard.sh`. GPL and dependency notices ship in app assets. The upstream JNI package name is retained as the ABI, not user-facing branding.
@@ -37,6 +37,8 @@ Without `layaLocalAbi`, the original ABI split/universal settings remain. The em
 The local APK uses the Android debug signing key, not the fork's release key. Existing installations signed by another key cannot be updated with this APK. The public iOS version/source and release files are unaffected.
 
 ## Validation
+
+The observations below are from the earlier customization port. Current beta test counts and device checks are in [Android beta parity](ANDROID-BETA-PARITY.md).
 
 - Native WireGuard Go tests, including local userspace peers and UDP, pass. Both compiled ELF payloads pass the upstream ABI/16KB/NX/RELRO checks.
 - JVM tests cover routes, actual TLS proxy requests to an unresolvable origin, invalid proxy hostname rejection, independent Android/iOS preference persistence and queue removal/undo.

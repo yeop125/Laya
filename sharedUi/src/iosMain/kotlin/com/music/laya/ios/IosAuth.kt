@@ -125,6 +125,7 @@ internal class WebSession(
     val authUser: String?,
     val visitorData: String?,
     val clientVersion: String?,
+    val youTubeCookie: String?,
 )
 
 /** One Personal or Brand identity under a Google login (Android's YouTubeProfile). */
@@ -151,6 +152,7 @@ internal data class IosAccount(
     val email: String = "",
     val profiles: List<IosProfile> = emptyList(),
     val activeProfileId: String? = null,
+    val youTubeCookie: String? = null,
 ) {
     val activeProfile: IosProfile? get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
 }
@@ -184,9 +186,23 @@ internal object IosAuth {
     val sessionVersion = MutableStateFlow(0)
 
     // Same rule as Android's AuthStore.hasApiSid: by cookie *name*, since "__Secure-3PAPISID" contains "SAPISID".
-    fun hasApiSid(cookieHeader: String) = cookieHeader.split(';').any { entry ->
-        entry.substringBefore('=').trim() in setOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID") &&
-            entry.substringAfter('=', "").isNotBlank()
+    fun hasApiSid(cookieHeader: String) = apiSid(cookieHeader) != null
+
+    fun apiSid(cookieHeader: String): String? {
+        val cookies = cookieHeader.split(';').associate { it.substringBefore('=').trim() to it.substringAfter('=', "") }
+        return listOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID")
+            .firstNotNullOfOrNull { cookies[it]?.takeIf(String::isNotBlank) }
+    }
+
+    suspend fun regularYouTubeCookie(account: IosAccount): String {
+        account.youTubeCookie?.let { if (hasApiSid(it)) return it }
+        // An account saved before the direct library only persisted its Music cookie header.
+        // Use the existing YouTube jar only if the shared web session matches that active login.
+        val current = cookieHeader("www.youtube.com")
+        if (current != null && apiSid(current) == apiSid(account.cookie) && hasApiSid(current)) return current
+        error(if (com.music.laya.data.settings.IosCustomization.language.value == "ko")
+            "일반 YouTube 보관함을 불러오려면 계정에 다시 로그인해 주세요."
+        else "Sign in again to load your YouTube library.")
     }
 
     private fun hex(value: String) = sha256(value.encodeToByteArray())
@@ -296,6 +312,7 @@ internal object IosAuth {
                 it.id == profile.id || (hasRealIdentity && it.id.startsWith("profile:"))
             } + profile,
             activeProfileId = profile.id,
+            youTubeCookie = s.youTubeCookie,
         )
         val others = store.accounts.filterNot { it.id == login.id }
         save(IosAccountStore(if (previous != null) store.accounts.map { if (it.id == login.id) login else it } else others + login, login.id))
@@ -378,8 +395,8 @@ internal object IosAuth {
 
     /** Cookie header the page would send to [host], null if none. */
     suspend fun cookieHeader(host: String): String? = allCookies().filter {
-        val d = it.domain
-        if (d.startsWith('.')) host.endsWith(d.drop(1)) else host == d
+        val domain = it.domain
+        if (domain.startsWith('.')) host == domain.drop(1) || host.endsWith(domain) else host == domain
     }.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.name}=${it.value}" }
 
     /** Google's cookies only; never visits the logout endpoint, so other sessions stay valid. */

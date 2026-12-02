@@ -26,6 +26,8 @@
 "WG_FOOTER_SERVER" = "HTTP and HTTPS use HTTP CONNECT (HTTPS encrypts the connection to the proxy and checks its certificate). Host names are resolved by the proxy server. SOCKS5 supports username and password authentication. The password is stored in the Keychain.";
 "WG_FOOTER_TUNNEL" = "No system VPN or network extension is used. Laya's own requests and music streams go through WireGuard inside this app, or through the proxy server you enter. If it fails, requests fail instead of going direct. Music videos and the animated covers inside the app are fetched by the iOS player directly and do not use it. Restart the app after changing this. Requires iOS 17.";
 "WG_FORCE_STACK" = "Use compatibility networking";
+"WG_SCOPE_CATALOG" = "Lists only";
+"WG_FOOTER_SCOPE" = "Only YouTube Music's lists (home, explore, liked songs, library, search) go through this connection. Finding the playback address and the music itself go direct, so playback starts as fast as without a proxy. Turn this off if songs refuse to play in your region. Restart the app after changing this.";
 "WG_HANDSHAKE_AGO" = "handshake %lld s ago";
 "WG_HANDSHAKE_NONE" = "no handshake yet";
 "WG_IMPORT_FAILED" = "Could not import";
@@ -75,3 +77,15 @@
 "WG_UNSUPPORTED_TITLE" = "Not supported";
 "WG_USERNAME" = "User name";
 "WG_YES" = "yes";
+
+
+/* Siri and Shortcuts playback (LayaPlayIntents.swift) */
+"INTENT_PLAY" = "Play";
+"INTENT_PLAY_DESCRIPTION" = "Resume Laya, or play the best match for a search.";
+"INTENT_SEARCH_PLAY" = "Search and play";
+"INTENT_SEARCH_PLAY_DESCRIPTION" = "Play the best match for a song, artist or album.";
+"INTENT_QUERY" = "Search";
+"INTENT_QUERY_PROMPT" = "What should Laya play?";
+"INTENT_NOTHING_PLAYED" = "Nothing to play";
+"Recognize Music" = "Recognize Music";
+"Identify the song playing around you with Laya." = "Identify the song playing around you with Laya.";

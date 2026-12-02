@@ -205,6 +205,10 @@ object SourceRegistry {
             .sortedBy { if (it.kind.isOrderable) SourceKind.USER_ADDED else it.kind.rank }
             .mapNotNull { instances[it.id] }
 
+    /** What Search's Addons tab asks: the enabled addons and lossless sources (Tidal, Qobuz). */
+    fun activeForAddonSearch(): List<MusicSource> =
+        active().filter { it is AddonSource || it is LosslessSource }
+
     /**
      * What the search screen's Addons tab asks: the enabled addons and the built-in lossless catalogues (Qobuz,
      * Tidal). The tab took only [AddonSource] and so said "no addons" to anyone whose lossless source was a built-in.

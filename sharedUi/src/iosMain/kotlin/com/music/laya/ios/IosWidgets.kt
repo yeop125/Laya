@@ -1,6 +1,11 @@
 package com.music.laya.ios
 
+import com.music.laya.data.YtMusicRepository
+import com.music.laya.data.model.SearchFilter
+import com.music.laya.data.model.SearchResult
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import platform.Foundation.NSString
@@ -92,6 +97,29 @@ object IosWidgets {
         }
         queue.trySend(command)
         return ready
+    }
+
+    /**
+     * Siri and Shortcuts' Play (#25), run on the shared player whether or not the UI is up. A blank [query] carries
+     * on with what was playing; otherwise the best song match plays, AutoPlay after it. [done] says whether
+     * something is playing now, so a run that played nothing is reported as failed rather than done.
+     */
+    fun playRequest(query: String?, done: (Boolean) -> Unit) {
+        val e = engine ?: return done(false)
+        MainScope().launch {
+            val player = IosPlayer.shared(e)
+            val words = query?.trim().orEmpty()
+            if (words.isEmpty()) {
+                if (player.song == null) return@launch done(false)
+                if (!player.isPlaying) player.togglePlayPause()
+                return@launch done(true)
+            }
+            val song = YtMusicRepository.search(words, SearchFilter.SONGS).getOrNull()
+                ?.filterIsInstance<SearchResult.Track>()?.firstOrNull()?.song
+                ?: return@launch done(false)
+            player.play(listOf(song), 0)
+            done(true)
+        }
     }
 
     /** laya://widget/open and laya://widget/play?v=<id>; false for any other link. */

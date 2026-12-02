@@ -26,6 +26,14 @@ class AndroidAutoMediaLibraryTest {
 
     private lateinit var mediaBrowser: MediaBrowser
 
+    private val searchLatch = CountDownLatch(1)
+    private val listener = object : MediaBrowser.Listener {
+        override fun onSearchResultChanged(browser: MediaBrowser, query: String, itemCount: Int,
+            params: androidx.media3.session.MediaLibraryService.LibraryParams?) {
+            if (query == "Adele") searchLatch.countDown()
+        }
+    }
+
     @Before
     fun setup() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -34,7 +42,7 @@ class AndroidAutoMediaLibraryTest {
         var browserInstance: MediaBrowser? = null
 
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val future = MediaBrowser.Builder(context, token).buildAsync()
+            val future = MediaBrowser.Builder(context, token).setListener(listener).buildAsync()
             future.addListener(
                 {
                     browserInstance = future.get()
@@ -61,8 +69,8 @@ class AndroidAutoMediaLibraryTest {
     @Test
     fun testGetLibraryRoot() = runBlocking {
         val rootResult = withContext(Dispatchers.Main) {
-            mediaBrowser.getLibraryRoot(/* params = */ null).get(10, TimeUnit.SECONDS)
-        }
+            mediaBrowser.getLibraryRoot(/* params = */ null)
+        }.get(10, TimeUnit.SECONDS)
         assertNotNull("Library root result must not be null", rootResult)
         assertNotNull("Library root item must not be null", rootResult.value)
         assertEquals("root", rootResult.value?.mediaId)
@@ -73,8 +81,7 @@ class AndroidAutoMediaLibraryTest {
     fun testGetTopLevelChildren() = runBlocking {
         val childrenResult = withContext(Dispatchers.Main) {
             mediaBrowser.getChildren("root", /* page = */ 0, /* pageSize = */ 20, /* params = */ null)
-                .get(10, TimeUnit.SECONDS)
-        }
+        }.get(10, TimeUnit.SECONDS)
         assertNotNull("Children result must not be null", childrenResult)
         val items = childrenResult.value
         assertNotNull("Children list must not be null", items)
@@ -91,8 +98,8 @@ class AndroidAutoMediaLibraryTest {
     fun testGetItem() = runBlocking {
         for (id in listOf("quick_picks", "recents", "playlists", "liked", "more")) {
             val itemResult = withContext(Dispatchers.Main) {
-                mediaBrowser.getItem(id).get(10, TimeUnit.SECONDS)
-            }
+                mediaBrowser.getItem(id)
+            }.get(10, TimeUnit.SECONDS)
             assertNotNull("Item result for $id must not be null", itemResult)
             assertNotNull("Item for $id must not be null", itemResult.value)
             assertEquals(id, itemResult.value?.mediaId)
@@ -102,53 +109,36 @@ class AndroidAutoMediaLibraryTest {
     @Test
     fun testPaginationBoundaries() = runBlocking {
         val firstPage = withContext(Dispatchers.Main) {
-            mediaBrowser.getChildren("root", 0, 2, null).get(10, TimeUnit.SECONDS)
-        }
+            mediaBrowser.getChildren("root", 0, 2, null)
+        }.get(10, TimeUnit.SECONDS)
         assertNotNull(firstPage.value)
         assertTrue(firstPage.value!!.size <= 2)
 
         val outOfRange = withContext(Dispatchers.Main) {
-            mediaBrowser.getChildren("root", 99, 20, null).get(10, TimeUnit.SECONDS)
-        }
+            mediaBrowser.getChildren("root", 99, 20, null)
+        }.get(10, TimeUnit.SECONDS)
         assertNotNull(outOfRange.value)
         assertTrue(outOfRange.value!!.isEmpty())
 
         val overflowAttempt = withContext(Dispatchers.Main) {
-            mediaBrowser.getChildren("root", Int.MAX_VALUE, 50, null).get(10, TimeUnit.SECONDS)
-        }
+            mediaBrowser.getChildren("root", Int.MAX_VALUE, 50, null)
+        }.get(10, TimeUnit.SECONDS)
         assertNotNull(overflowAttempt.value)
         assertTrue(overflowAttempt.value!!.isEmpty())
     }
 
     @Test
     fun testSearchAndGetSearchResult() = runBlocking {
-        val searchLatch = CountDownLatch(1)
-        var resultCount = 0
-
-        val listener = object : MediaBrowser.Listener {
-            override fun onSearchResultChanged(
-                browser: MediaBrowser,
-                query: String,
-                itemCount: Int,
-                params: androidx.media3.session.MediaLibraryService.LibraryParams?,
-            ) {
-                if (query == "Adele") {
-                    resultCount = itemCount
-                    searchLatch.countDown()
-                }
-            }
-        }
-
         withContext(Dispatchers.Main) {
             mediaBrowser.search("Adele", null)
         }
 
         // Wait for search result notification
-        searchLatch.await(10, TimeUnit.SECONDS)
+        assertTrue("Search notification timed out", searchLatch.await(30, TimeUnit.SECONDS))
 
         val results = withContext(Dispatchers.Main) {
-            mediaBrowser.getSearchResult("Adele", 0, 10, null).get(10, TimeUnit.SECONDS)
-        }
+            mediaBrowser.getSearchResult("Adele", 0, 10, null)
+        }.get(10, TimeUnit.SECONDS)
         assertNotNull("Search result should not be null", results)
         assertNotNull("Search result items should not be null", results.value)
     }

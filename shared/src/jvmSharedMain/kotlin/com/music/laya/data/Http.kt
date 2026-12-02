@@ -114,7 +114,7 @@ object Http {
     private val webDavInterceptor = okhttp3.Interceptor { chain ->
         val request = chain.request()
         if (request.header("Authorization") == null &&
-            com.music.laya.data.webdav.WebDavAuth.shouldAuthorize(request.url.host)
+            com.music.laya.data.webdav.WebDavAuth.shouldAuthorize(request.url.scheme, request.url.host, request.url.port)
         ) {
             val header = com.music.laya.data.webdav.WebDavAuth.authHeader
             if (!header.isNullOrBlank()) {
@@ -129,19 +129,23 @@ object Http {
     /** Frozen at process startup: API, Media3 playback and downloads share the route. */
     @Volatile private var startupRoute: AppProxyRoute = AppProxyRoute.DIRECT
     @Volatile private var preparedClient: OkHttpClient? = null
+    @Volatile private var preparedCatalogClient: OkHttpClient? = null
+    @Volatile var proxyScope: AppProxyScope = AppProxyScope.ALL
+        private set
     @Volatile private var startupProxyAuthorization: String? = null
 
     val configuredRoute: AppProxyRoute
         get() = startupRoute
 
     @Synchronized
-    fun configureAtStartup(route: AppProxyRoute, proxyAuthorization: String? = null) {
-        check(preparedClient == null) { "Proxy changes require restarting Laya" }
+    fun configureAtStartup(route: AppProxyRoute, proxyAuthorization: String? = null, scope: AppProxyScope = AppProxyScope.ALL) {
+        check(preparedClient == null && preparedCatalogClient == null) { "Proxy changes require restarting Laya" }
         val validated = route.validated()
         require(validated.kind != AppProxyKind.WIREGUARD_LOCAL || !proxyAuthorization.isNullOrBlank()) {
             "An authenticated local WireGuard proxy requires a startup credential"
         }
         startupRoute = validated
+        proxyScope = scope
         startupProxyAuthorization = proxyAuthorization
         if (validated.kind == AppProxyKind.SOCKS5 && validated.hasCredentials) answerSocksLogin(validated)
     }
@@ -168,26 +172,36 @@ object Http {
 
     val client: OkHttpClient
         get() = preparedClient ?: synchronized(this) {
-            preparedClient ?: newClient().also { preparedClient = it }
+            preparedClient ?: clientFor(startupRoute, proxyScope, catalog = false).also { preparedClient = it }
         }
 
-    private fun newClient(): OkHttpClient = OkHttpClient.Builder()
+    /** Lists and search may use the proxy while media URL resolution and bytes stay direct. */
+    val catalogClient: OkHttpClient
+        get() = preparedCatalogClient ?: synchronized(this) {
+            preparedCatalogClient ?: clientFor(startupRoute, proxyScope, catalog = true)
+                .also { preparedCatalogClient = it }
+        }
+
+    internal fun clientFor(route: AppProxyRoute, scope: AppProxyScope, catalog: Boolean): OkHttpClient =
+        newClient(if (scope == AppProxyScope.ALL || scope == AppProxyScope.LISTS_ONLY && catalog) route else AppProxyRoute.DIRECT)
+
+    internal fun newClient(route: AppProxyRoute): OkHttpClient = OkHttpClient.Builder()
         .apply {
-            if (startupRoute.kind != AppProxyKind.DIRECT) proxy(startupRoute.javaProxy())
-            if (startupRoute.kind == AppProxyKind.HTTPS) socketFactory(TlsProxySocketFactory(startupRoute.host))
+            if (route.kind != AppProxyKind.DIRECT) proxy(route.javaProxy())
+            if (route.kind == AppProxyKind.HTTPS) socketFactory(TlsProxySocketFactory(route.host))
             // WireGuard's loopback listener requires per-process Basic auth.
             // OkHttp answers *proxy* 407 challenges, never sends the credential
             // as an Authorization header to Google/YouTube origins.
             // An HTTP(S) proxy that asks for a login (407): Basic, answered once per request so a wrong
             // password fails rather than loops.
-            if ((startupRoute.kind == AppProxyKind.HTTP || startupRoute.kind == AppProxyKind.HTTPS) && startupRoute.hasCredentials) {
-                val secret = okhttp3.Credentials.basic(startupRoute.username, startupRoute.password)
+            if ((route.kind == AppProxyKind.HTTP || route.kind == AppProxyKind.HTTPS) && route.hasCredentials) {
+                val secret = okhttp3.Credentials.basic(route.username, route.password)
                 proxyAuthenticator(okhttp3.Authenticator { _, response ->
                     if (response.request.header("Proxy-Authorization") == secret) null
                     else response.request.newBuilder().header("Proxy-Authorization", secret).build()
                 })
             }
-            if (startupRoute.kind == AppProxyKind.WIREGUARD_LOCAL) {
+            if (route.kind == AppProxyKind.WIREGUARD_LOCAL) {
                 proxyAuthenticator(okhttp3.Authenticator { _, response ->
                     val secret = startupProxyAuthorization ?: return@Authenticator null
                     if (response.request.header("Proxy-Authorization") == secret) {

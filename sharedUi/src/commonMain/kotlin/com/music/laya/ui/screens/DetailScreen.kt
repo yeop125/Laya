@@ -333,11 +333,18 @@ fun DetailScreen(
      */
     folder: DetailFolder? = null,
     /**
+     * Saves every song on this page for offline play. Null hides the button, as on
+     * platforms whose playlist menu already offers it (Android's "Download all").
+     * A device folder uses its own [DetailFolder.onDownload] instead.
+     */
+    onDownloadSongs: ((List<Song>) -> Unit)? = null,
+    /**
      * Set while this playlist's songs are being rearranged: drawn in place of
      * the track list, over the same page colour, and handed the page's
      * [ArtworkPalette] so it reads as this page rather than a sheet over it.
      */
     reorder: (@Composable (ArtworkPalette) -> Unit)? = null,
+    artistTracksTitle: String? = null,
 ) {
     val rawSongs = (page.songs as? UiState.Success)?.data.orEmpty()
     // A folder keeps its own sort — the one its top bar menu sets — rather
@@ -376,8 +383,11 @@ fun DetailScreen(
     // nobody, so a title that reads as several artists waits for that swap; any
     // other name starts the moment the page opens.
     val nameSettled = !page.title.looksLikeCredit() || page.songs !is UiState.Loading
-    LaunchedEffect(page.browseId, page.title, nameSettled) {
-        if (isArtist && nameSettled) appleArt = DetailExtras.host.artFor(page.title) ?: appleArt
+    // The songs tell Apple's namesakes apart (see AppleArtistArtRepository.artFor): asked again once
+    // they are in, which costs nothing when the first answer was already settled.
+    val songTitles = (page.songs as? UiState.Success)?.data?.map { it.title }
+    LaunchedEffect(page.browseId, page.title, nameSettled, songTitles != null) {
+        if (isArtist && nameSettled) appleArt = DetailExtras.host.artFor(page.title, songTitles) ?: appleArt
     }
     LaunchedEffect(page.browseId, page.title, nameSettled, signatureEnabled, signatureBaseUrl, signatureUpdates) {
         if (!isArtist || !nameSettled) return@LaunchedEffect
@@ -560,7 +570,7 @@ fun DetailScreen(
                         // A folder's credit says where its tracks live, not who made them.
                         onArtistClick = onArtistClick.takeIf { folder == null },
                         onToggleLibrary = onToggleLibrary,
-                        onDownloadAll = folder?.onDownload?.let { download -> { download(songs) } },
+                        onDownloadAll = (folder?.onDownload ?: onDownloadSongs)?.let { download -> { download(songs) } },
                     )
                 }
             }
@@ -676,7 +686,7 @@ fun DetailScreen(
                         val top = state.data.take(MAX_ARTIST_SONGS)
                         val isCurrentRow = playingRowMatcher(top, currentSong)
                         SectionHeading(
-                            title = stringResource(Res.string.top_songs),
+                            title = artistTracksTitle ?: stringResource(Res.string.top_songs),
                             palette = palette,
                             horizontalPadding = ARTIST_CONTENT_GUTTER,
                         )
@@ -1055,6 +1065,14 @@ private fun ReleaseHeader(
                         onClick = {},
                         size = RELEASE_SIDE_BUTTON,
                         enabled = false,
+                    )
+                }
+                onDownloadAll?.let {
+                    CircleIconButton(
+                        icon = Icons.Rounded.Download,
+                        contentDescription = stringResource(Res.string.download_all),
+                        onClick = it,
+                        size = RELEASE_SIDE_BUTTON,
                     )
                 }
             }

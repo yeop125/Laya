@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import com.music.laya.auth.LosslessVerifyDialog
 import com.music.laya.data.sources.LosslessSource
 import com.music.laya.data.sources.lossless.LosslessProvider
@@ -131,6 +132,7 @@ fun SourcesScreen(
     val configs by SourceRegistry.configs.collectAsStateWithLifecycle()
     val wifiQuality by AppSettings.audioQualityWifi.collectAsStateWithLifecycle()
     val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
+    val youtubePremiumAudio by AppSettings.youtubePremiumAudio.collectAsStateWithLifecycle()
     val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
     val upgradeLengthSlackSeconds by AppSettings.upgradeLengthSlackSeconds.collectAsStateWithLifecycle()
     val webdavUrl by AppSettings.webdavUrl.collectAsStateWithLifecycle()
@@ -337,6 +339,29 @@ fun SourcesScreen(
             RowDivider()
             AddSourceRow(
                 onClick = { onEditSource(SourceConfig(kind = SourceKind.ADDON)) },
+            )
+        }
+
+        // YouTube's own quality: Premium's ~256kbps Opus for a signed-in Premium account (#22).
+        SettingsGroup(
+            header = "YouTube",
+            footer = stringResource(R.string.youtube_premium_audio_footer),
+        ) {
+            SettingsRow(
+                icon = Icons.Rounded.AutoAwesome,
+                title = stringResource(R.string.youtube_premium_audio),
+                subtitle = stringResource(R.string.youtube_premium_audio_subtitle),
+                onClick = { AppSettings.setYoutubePremiumAudio(!youtubePremiumAudio) },
+                trailing = {
+                    Switch(
+                        checked = youtubePremiumAudio,
+                        onCheckedChange = AppSettings::setYoutubePremiumAudio,
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            checkedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                },
             )
         }
 

@@ -15,7 +15,11 @@ import com.music.laya.ui.screens.RowDivider
 import com.music.laya.data.settings.AppSettings
 import com.music.laya.data.settings.IosCustomization as Prefs
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import platform.WebKit.WKWebsiteDataStore
+
+enum class IosCatalogProxyChange { Unchanged, RestartRequired, NeedsSetup }
+enum class IosAppProxyMode { Off, ListsOnly, AllTraffic }
 
 /** Native capabilities supplied before the first Kotlin view or request is created. */
 interface IosCustomizationNative {
@@ -24,10 +28,36 @@ interface IosCustomizationNative {
     fun outputSymbolPng(): String?
     fun proxyConfiguredReady(): Boolean
     fun proxyReady(): Boolean
+    fun savedProxyMode(): IosAppProxyMode
+    /** Off, lists only or all traffic, as one choice: it used to be two switches, and turning one off turned off both. */
+    fun setYouTubeProxyMode(mode: IosAppProxyMode): IosCatalogProxyChange
+    fun proxyRoutingDiagnostics(): String
+    fun regularYouTubeLibraryDirect(): Boolean
     fun showProxy()
+    /** The saved proxy settings differ from the ones this launch runs with: only reopening the app applies them. */
+    fun proxyRestartPending(): Boolean
+    /** Once, after the app closed itself at launch three times in a row with the proxy on and it was switched off. */
+    fun takeProxyCrashNotice(): Boolean
+    /** Closes the app, for a change that only takes effect on the next launch. */
+    fun quitApp()
+    /** The saved connection kind: wireguard, http, https or socks5. */
+    fun proxyKind(): String
+    /** The saved proxy server: host, port, user name (never the password). */
+    fun proxyServer(): List<String>
+    fun proxyPasswordSaved(): Boolean
+    /** The imported WireGuard profile's endpoint and addresses, or null without one. */
+    fun wireGuardSummary(): String?
+    /** Null when the clipboard's profile was imported (and WireGuard selected), else why not. */
+    fun importWireGuardFromClipboard(): String?
+    /** Shows a file picker for a .conf; [done] gets null when it was imported, else why not. */
+    fun pickWireGuardFile(done: (String?) -> Unit)
+    /** Saves an http, https or socks5 server as the connection; null when saved, else why not. */
+    fun saveProxyServer(kind: String, host: String, port: String, username: String, password: String?): String?
     fun configureBrowser(store: WKWebsiteDataStore): Boolean
     fun applyLanguage(language: String)
     fun setCarScreenOn(enabled: Boolean)
+    /** The Now Playing to app association's state, appended to Copy log (#27). */
+    fun nowPlayingDiagnostics(): String
 }
 
 object IosNative {
@@ -42,14 +72,26 @@ internal fun iosText(ko: String, en: String): String {
 
 @Composable
 internal fun IosLanguagePicker(onDismiss: () -> Unit) {
+    // Most labels follow at once; the rest (and the system's own strings) only after the app is opened again.
+    var changed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (changed) {
+        AlertDialog(onDismissRequest = onDismiss,
+            title = { Text(iosText("앱 재시작 필요", "Restart required")) },
+            text = { Text(iosText("일부 화면은 앱을 다시 열어야 바뀐 언어로 보여요.", "Some screens switch language only after the app is reopened.")) },
+            confirmButton = { TextButton(onClick = { IosNative.host?.quitApp() }) { Text(iosText("앱 종료", "Quit app")) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(iosText("나중에", "Later")) } },
+        )
+        return
+    }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(iosText("앱 언어", "App language")) },
         text = { Column {
             listOf("ko" to "한국어", "en" to "English").forEach { (tag, name) ->
                 TextButton(onClick = {
+                    val before = Prefs.language.value
                     Prefs.setLanguage(tag)
                     IosNative.host?.applyLanguage(tag)
-                    onDismiss()
+                    if (tag != before) changed = true else onDismiss()
                 }) { Text(name) }
             }
         } }, confirmButton = {})
@@ -95,6 +137,7 @@ internal fun IosCustomizationScreen(bottom: androidx.compose.ui.unit.Dp) {
             "Downloads existing and new liked songs. Unliking keeps downloaded files.")) {
             toggle("좋아요 곡 자동 다운로드", "Download liked songs", "download_likes", Prefs.downloadLikes)
         }
+        StorageGroup()
         SettingsGroup(header = "CarPlay") {
             toggle("연결 중 화면 켜짐 유지", "Keep iPhone awake while connected", "keep_car_screen_on", Prefs.keepCarScreenOn)
         }
@@ -140,4 +183,56 @@ private val nativeLabels = mapOf(
 internal fun iosLabel(english: String): String {
     val language by Prefs.language.collectAsState()
     return if (language == "ko") nativeLabels[english] ?: english else english
+}
+
+/** Clear cache, and how often it clears itself (#27). Downloads are kept; see [IosCacheCleaner]. */
+@Composable
+private fun StorageGroup() {
+    val scope = rememberCoroutineScope()
+    var size by remember { mutableStateOf<Long?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { size = IosCacheCleaner.sizeBytes() }
+    val cleared = iosText("캐시를 지웠습니다", "Cache cleared")
+    @Composable fun every(days: Int) = when (days) {
+        1 -> iosText("매일", "Daily")
+        7 -> iosText("매주", "Weekly")
+        30 -> iosText("매월", "Monthly")
+        else -> iosText("안 함", "Off")
+    }
+    SettingsGroup(header = iosText("저장 공간", "Storage"), footer = iosText(
+        "이미지, 스트리밍 음원, 가사 번역 등 임시 파일을 지웁니다. 다운로드한 곡과 지금 재생 중인 곡은 지우지 않습니다.",
+        "Clears images, streamed audio, lyrics translations and other temporary files. Downloaded songs and the song playing are kept.")) {
+        SettingsRow(
+            title = iosText("캐시 지우기", "Clear cache"),
+            value = if (clearing) "…" else size?.let(::formatCacheSize),
+            enabled = !clearing,
+            onClick = {
+                scope.launch {
+                    clearing = true
+                    runCatching { IosCacheCleaner.clear() }
+                    size = IosCacheCleaner.sizeBytes()
+                    clearing = false
+                    IosPlayerHost.showMessage(cleared)
+                }
+            },
+        )
+        RowDivider()
+        val days by Prefs.cacheAutoClearDays.collectAsState()
+        var picking by remember { mutableStateOf(false) }
+        Box {
+            SettingsRow(title = iosText("자동으로 캐시 지우기", "Clear cache automatically"), value = every(days), onClick = { picking = true })
+            DropdownMenu(expanded = picking, onDismissRequest = { picking = false }, modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd)) {
+                Prefs.CACHE_AUTO_CLEAR_DAYS.forEach { option ->
+                    DropdownMenuItem(text = { Text(every(option)) }, onClick = { Prefs.setCacheAutoClearDays(option); picking = false })
+                }
+            }
+        }
+    }
+}
+
+private fun formatCacheSize(bytes: Long): String = when {
+    bytes >= 1L shl 30 -> "${(bytes * 10 / (1L shl 30)) / 10.0} GB"
+    bytes >= 1L shl 20 -> "${bytes / (1L shl 20)} MB"
+    bytes >= 1L shl 10 -> "${bytes / (1L shl 10)} KB"
+    else -> "$bytes B"
 }

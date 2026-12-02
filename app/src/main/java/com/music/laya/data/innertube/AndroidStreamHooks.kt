@@ -44,7 +44,10 @@ object AndroidStreamHooks {
                 "device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}",
             )
         }
+        StreamResolver.externalResolve = RegularYouTube::stream
+        StreamResolver.externalRefused = RegularYouTube::refused
         StreamResolver.maxKbps = { AppSettings.effectiveAudioQuality.maxKbps }
+        StreamResolver.premiumAudio = { AppSettings.youtubePremiumAudio.value }
         InnerTubeXResolver.debugLogging = BuildConfig.DEBUG
     }
 

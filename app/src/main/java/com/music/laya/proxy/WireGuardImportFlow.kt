@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 object WireGuardConfImporter {
     class InvalidExtension : IOException("Expected a .conf document")
 
-    suspend fun importAndActivate(context: Context, uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun importProfile(context: Context, uri: Uri, activate: Boolean) = withContext(Dispatchers.IO) {
         val resolver: ContentResolver = context.contentResolver
         val displayName = resolver.query(
             uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
@@ -56,8 +56,12 @@ object WireGuardConfImporter {
         // Native validates the WireGuard profile before it is stored, and the
         // private key is persisted encrypted with AndroidKeyStore AES-GCM.
         WireGuardProfileStore.saveValidated(context, profile)
+        if (!activate) return@withContext
         // commit() is synchronous. The helper process will kill this process
         // immediately after confirmation, so queued .apply() is not safe.
+        if (AppProxyStore.scope(context) == com.music.laya.data.AppProxyScope.OFF) {
+            AppProxyStore.saveScope(context, com.music.laya.data.AppProxyScope.ALL)
+        }
         AppProxyStore.save(
             context,
             AppProxyRoute(AppProxyKind.WIREGUARD_LOCAL, "127.0.0.1", 9),
@@ -74,7 +78,7 @@ class WireGuardImportUiState internal constructor(
 )
 
 @Composable
-fun rememberWireGuardImportUiState(): WireGuardImportUiState {
+fun rememberWireGuardImportUiState(activateOnImport: Boolean = true): WireGuardImportUiState {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importing by remember { mutableStateOf(false) }
@@ -86,7 +90,7 @@ fun rememberWireGuardImportUiState(): WireGuardImportUiState {
                 importing = true
                 error = null
                 try {
-                    WireGuardConfImporter.importAndActivate(context, uri)
+                    WireGuardConfImporter.importProfile(context, uri, activateOnImport)
                     restartRequired = true
                 } catch (_: WireGuardConfImporter.InvalidExtension) {
                     error = context.getString(R.string.fourpril_conf_extension_error)

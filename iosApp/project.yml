@@ -9,7 +9,7 @@ settings:
   base:
     # A tag build overrides this with the tag's version (.github/workflows/release.yml).
     MARKETING_VERSION: "1.9.7"
-    CURRENT_PROJECT_VERSION: "73"
+    CURRENT_PROJECT_VERSION: "76"
 packages:
   # Vendored: Microsoft deleted microsoft/onnxruntime-swift-package-manager (and
   # onnxruntime itself) in November 2026, so the remote package cannot resolve.
@@ -47,6 +47,7 @@ targets:
       base:
         # Checked-in plist; XcodeGen's `info:` key would overwrite it.
         INFOPLIST_FILE: iosApp/Info.plist
+        LAYA_DEFAULT_REGULAR_YOUTUBE_ONLY: "YES"
         # The App Group the widgets read the snapshot from (LayaWidgetStore).
         CODE_SIGN_ENTITLEMENTS: iosApp/iosApp.entitlements
         GENERATE_INFOPLIST_FILE: NO

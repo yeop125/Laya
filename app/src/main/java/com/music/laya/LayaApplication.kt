@@ -63,8 +63,10 @@ class LayaApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         if (com.music.laya.proxy.AppProxyRelaunchActivity.isRelaunchProcess(this)) return
         val selectedRoute = com.music.laya.proxy.AppProxyStore.read(this)
-        val route = com.music.laya.proxy.AppWireGuard.startAtProcessLaunch(this, selectedRoute)
-        com.music.laya.data.Http.configureAtStartup(route.route, route.proxyAuthorization)
+        val proxyScope = com.music.laya.proxy.AppProxyStore.scope(this)
+        val route = com.music.laya.proxy.AppWireGuard.startAtProcessLaunch(this,
+            if (proxyScope == com.music.laya.data.AppProxyScope.OFF) com.music.laya.data.AppProxyRoute.DIRECT else selectedRoute)
+        com.music.laya.data.Http.configureAtStartup(route.route, route.proxyAuthorization, proxyScope)
         com.music.laya.ui.theme.SFProDisplay = androidx.compose.ui.text.font.FontFamily(
             androidx.compose.ui.text.font.Font(R.font.sf_pro_display_regular, androidx.compose.ui.text.font.FontWeight.W400),
             androidx.compose.ui.text.font.Font(R.font.sf_pro_display_medium, androidx.compose.ui.text.font.FontWeight.W500),
@@ -120,9 +122,11 @@ class LayaApplication : Application(), SingletonImageLoader.Factory {
         }
         registerShortcuts()
         LyricsTranslation.cacheDir = cacheDir.toOkioPath()
+        com.music.laya.data.aifilter.AiSongs.warmUp()
         // PlaybackService shares this process, so seeding the cookie here means
         // stream resolution is authenticated from the first play onwards.
         authStore = AuthStore(this)
+        com.music.laya.data.innertube.RegularYouTube.install(this, authStore)
         // Opened off the main thread, alongside everything below: none of these
         // reads a setting or the session, and between them they are the slowest
         // opens at startup — SourceRegistry's encrypted store most of all.
@@ -160,6 +164,8 @@ class LayaApplication : Application(), SingletonImageLoader.Factory {
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
             }
+            // Renews a session before it ends even with the app closed; a failure is a notification.
+            com.music.laya.data.sources.LosslessReminderAlarms.install(this, CoroutineScope(Dispatchers.Main))
             AndroidStreamHooks.initInnerTubeX(this)
             // Its own directory: canvas clips are looping video, not audio, and
             // belong in a cache AudioCache's own limit and eviction policy were
@@ -247,6 +253,23 @@ class LayaApplication : Application(), SingletonImageLoader.Factory {
         // The public "apps open right now" count; see Presence.
         com.music.laya.data.presence.AndroidPresence.install(this)
         backgroundInit.join()
+        // Each time the app comes to the front, a held Tidal / Qobuz session is renewed (at most every ten
+        // minutes a provider): it then lasts a full term from the last use, not from the last captcha (#72).
+        val lastEarlyRenewal = mutableMapOf<String, Long>()
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(
+            object : androidx.lifecycle.DefaultLifecycleObserver {
+                override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                    val now = System.currentTimeMillis()
+                    com.music.laya.data.sources.lossless.LosslessProvider.all.forEach { provider ->
+                        if (provider.session.expiresAtMs.value == null) return@forEach
+                        if (lastEarlyRenewal[provider.id]?.let { now - it < 10 * 60_000L } == true) return@forEach
+                        lastEarlyRenewal[provider.id] = now
+                        CoroutineScope(Dispatchers.Main).launch { runCatching { provider.session.renewEarly() } }
+                    }
+                }
+            },
+        )
+        com.music.laya.ui.AndroidCacheCleaner.clearIfDue()
     }
 
     /**

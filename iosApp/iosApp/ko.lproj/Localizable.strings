@@ -26,6 +26,8 @@
 "WG_FOOTER_SERVER" = "HTTP·HTTPS는 CONNECT 방식입니다. HTTPS는 프록시 인증서를 확인하며 SOCKS5는 사용자 이름·비밀번호 인증을 지원합니다.";
 "WG_FOOTER_TUNNEL" = "시스템 VPN 없이 앱 안에서 연결합니다. 설정을 바꾼 뒤 앱을 다시 열어주세요. 연결에 실패하면 직접 연결로 우회하지 않습니다. 단, 뮤직비디오와 앱 안의 움직이는 커버 영상은 iOS 재생기가 직접 받아오므로 이 연결을 거치지 않습니다.";
 "WG_FORCE_STACK" = "호환 연결 방식 사용";
+"WG_SCOPE_CATALOG" = "목록만 프록시로 불러오기";
+"WG_FOOTER_SCOPE" = "홈, 둘러보기, 좋아요 표시한 곡, 보관함, 검색 같은 YouTube Music 목록만 이 연결을 거쳐요. 재생 주소를 찾는 요청과 음악 자체는 직접 연결되므로 프록시가 없을 때처럼 빨리 재생돼요. 지역 때문에 곡이 재생되지 않으면 끄세요. 바꾼 뒤에는 앱을 다시 시작하세요.";
 "WG_HANDSHAKE_AGO" = "%lld초 전에 연결 확인";
 "WG_HANDSHAKE_NONE" = "아직 연결 확인 전";
 "WG_IMPORT_FAILED" = "가져오지 못했습니다";
@@ -75,3 +77,13 @@
 "WG_UNSUPPORTED_TITLE" = "지원되지 않음";
 "WG_USERNAME" = "사용자 이름";
 "WG_YES" = "예";
+
+
+/* Siri and Shortcuts playback (LayaPlayIntents.swift) */
+"INTENT_PLAY" = "재생";
+"INTENT_PLAY_DESCRIPTION" = "Laya를 이어서 재생하거나, 검색어와 가장 잘 맞는 곡을 재생합니다.";
+"INTENT_SEARCH_PLAY" = "검색해서 재생";
+"INTENT_SEARCH_PLAY_DESCRIPTION" = "곡, 아티스트, 앨범을 검색해 가장 잘 맞는 곡을 재생합니다.";
+"INTENT_QUERY" = "검색어";
+"INTENT_QUERY_PROMPT" = "무엇을 재생할까요?";
+"INTENT_NOTHING_PLAYED" = "재생할 곡이 없습니다";

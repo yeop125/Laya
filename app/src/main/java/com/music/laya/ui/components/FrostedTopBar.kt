@@ -248,7 +248,7 @@ fun FrostedTopBar(
                         hazeState = backButtonHazeState,
                         // The surface edge aligns with the floating navbar. The
                         // padding belongs outside the circle; its icon remains
-                        // centred in the same 44dp control in every material.
+                        // centred in the same control in every material.
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .padding(start = BAR_GUTTER),
@@ -316,7 +316,6 @@ private fun ArtworkPageBackButton(
     IconButton(
         onClick = onClick,
         modifier = modifier
-            .size(44.dp)
             .then(artworkPageSurface(shape = shape, hazeState = hazeState)),
     ) {
         Icon(
@@ -452,7 +451,7 @@ fun TopBarAccountButton(
         if (photo != null) {
             AsyncImage(
                 model = photo,
-                contentDescription = stringResource(R.string.switch_account),
+                contentDescription = stringResource(R.string.settings),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(AVATAR_SIZE)
@@ -470,7 +469,7 @@ fun TopBarAccountButton(
             ) {
                 Icon(
                     Icons.Rounded.Person,
-                    contentDescription = stringResource(R.string.switch_account),
+                    contentDescription = stringResource(R.string.settings),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )

@@ -125,6 +125,45 @@ class ZarzSession internal constructor(
         if (!record.usable(Clock.System.now())) lose(record)
     }
 
+    /**
+     * Renews a session in its last hour (no captcha), then [check]s it. Called by the expiry watcher, so a session
+     * is extended even when nothing streams through it; requests alone would leave an idle one to run out.
+     */
+    suspend fun renewOrCheck() {
+        refresh(onlyIfDue = true)
+        check()
+    }
+
+    /**
+     * Renews now, whatever time is left (an expiry reminder was tapped): the new end (epoch ms), or null when there
+     * was no session to renew or the broker refused, which leaves verifying again by hand.
+     */
+    suspend fun renewNow(): Long? {
+        val renewed = refresh(onlyIfDue = false)
+        check()
+        return if (renewed) _expiresAt.value else null
+    }
+
+    /**
+     * Renews a session that still has more than its last hour left. The broker accepts it and moves the end to a
+     * full session from now (checked on a device, 2026-12-01), so a session renewed each time the app is opened only
+     * runs out when the app goes unopened for a whole session. Logs the end before and after; refresh() logs the HTTP
+     * status of a refusal. Nothing happens without a usable session.
+     */
+    suspend fun renewEarly() {
+        val before = record
+        if (!before.usable(Clock.System.now())) return
+        val renewed = refresh(onlyIfDue = false)
+        val after = record.expiresAt
+        val moved = renewed && after != before.expiresAt
+        TrackLog.d(
+            TAG,
+            "$appVersion: early renewal ${if (renewed) "accepted" else "refused"}, end ${before.expiresAt} -> $after" +
+                if (renewed) (if (moved) " (moved)" else " (unchanged)") else "",
+        )
+        check()
+    }
+
     /** Drops [stale] (if still the one held) and reports it lost. */
     private fun lose(stale: Record, reason: VerificationLoss = VerificationLoss.Expired) {
         if (record != stale || stale.sessionId.isBlank()) return
@@ -227,7 +266,7 @@ class ZarzSession internal constructor(
     suspend fun get(path: String): JsonObject = call("GET", path, null, emptyMap())
 
     private suspend fun call(method: String, path: String, text: String?, headers: Map<String, String>): JsonObject {
-        refreshIfDue()
+        refresh(onlyIfDue = true)
         var providerRetries = 0
         var sessionRetries = 0
         while (true) {
@@ -303,7 +342,7 @@ class ZarzSession internal constructor(
      * that keeps the app open between plays (the desktop) to call on a timer, so a session is not
      * lost just because nothing was played during that hour.
      */
-    suspend fun keepAlive() = refreshIfDue()
+    suspend fun keepAlive() { refresh(onlyIfDue = true) }
 
     /** When the held session ends, and how far off that is, for the log. */
     private fun describeExpiry(): String {
@@ -313,10 +352,10 @@ class ZarzSession internal constructor(
     }
 
     /** Mornye refreshes within the last hour of a session's life; a failure leaves the old one in use. */
-    private suspend fun refreshIfDue() = mutex.withLock {
+    private suspend fun refresh(onlyIfDue: Boolean): Boolean = mutex.withLock {
         val now = Clock.System.now()
-        val expiry = record.expiry() ?: return@withLock
-        if (!record.usable(now) || expiry - now > 1.hours) return@withLock
+        val expiry = record.expiry() ?: return@withLock false
+        if (!record.usable(now) || (onlyIfDue && expiry - now > 1.hours)) return@withLock false
         val text = buildJsonObject { put("install_id", record.installId) }.toString()
         runCatching {
             val signed = signedHeaders(record, "POST", "/v2/session/refresh", text, now.toEpochMilliseconds(), randomHex(12))
@@ -331,10 +370,12 @@ class ZarzSession internal constructor(
                     ),
                 )
                 TrackLog.d(TAG, "$appVersion: session refreshed; now ends ${describeExpiry()}")
+                true
             } else {
                 TrackLog.w(TAG, "$appVersion: session refresh answered HTTP ${response.code}")
+                false
             }
-        }.onFailure { TrackLog.w(TAG, "$appVersion: session refresh failed: ${it.message}") }
+        }.onFailure { TrackLog.w(TAG, "$appVersion: session refresh failed: ${it.message}") }.getOrDefault(false)
     }
 
     private suspend fun send(method: String, url: String, body: String?, headers: Map<String, String>): HttpResponse =

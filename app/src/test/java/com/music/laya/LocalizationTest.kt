@@ -12,11 +12,10 @@ import javax.xml.parsers.DocumentBuilderFactory
 class LocalizationTest {
 
     @Test
-    fun supportedLanguages_containsVietnamese() {
-        val viLanguage = SUPPORTED_LANGUAGES.firstOrNull { it.tag == "vi" }
-        assertNotNull("Vietnamese language must be in SUPPORTED_LANGUAGES", viLanguage)
-        assertEquals(R.string.vietnamese, viLanguage?.nameRes)
-        assertEquals(R.string.vietnamese, languageDisplayNameRes("vi"))
+    fun mobilePickerOffersKoreanAndEnglishAsOnIos() {
+        assertEquals(listOf("ko", "en"), SUPPORTED_LANGUAGES.map { it.tag })
+        assertEquals(R.string.korean, languageDisplayNameRes("ko-KR"))
+        assertEquals(R.string.english, languageDisplayNameRes("en-US"))
     }
 
     @Test

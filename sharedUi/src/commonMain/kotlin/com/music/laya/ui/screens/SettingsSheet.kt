@@ -28,9 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Animation
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOff
 import androidx.compose.material.icons.rounded.BlurOn
@@ -48,6 +50,8 @@ import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
@@ -79,10 +83,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -90,7 +94,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +102,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import org.jetbrains.compose.resources.StringResource
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -136,7 +142,10 @@ import com.music.laya.data.settings.OutputPcmMode
 import com.music.laya.data.settings.AutomixPerformanceMode
 import com.music.laya.data.settings.AudioQuality
 import com.music.laya.data.settings.DownloadQuality
+import com.music.laya.data.settings.IosPlaybackMode
 import com.music.laya.data.settings.ThemeMode
+import com.music.laya.data.settings.HomeDialSource
+import com.music.laya.data.settings.HomeDialTileStyle
 import com.music.laya.ui.player.appLanguageTag
 import com.music.laya.ui.player.fullBleedArtworkAvailable
 import kotlinx.coroutines.launch
@@ -149,23 +158,24 @@ import kotlin.math.roundToInt
  * title. Anything with more than two choices opens a sheet rather than pushing
  * a row of chips into the layout.
  */
-enum class SettingsCategory(val title: org.jetbrains.compose.resources.StringResource, val icon: ImageVector) {
-    CONNECTIONS(Res.string.settings_connections, Icons.Rounded.Groups),
-    AUDIO_QUALITY(Res.string.audio_quality, Icons.Rounded.GraphicEq),
-    DOWNLOADS(Res.string.downloads, Icons.Rounded.Download),
-    PLAYBACK(Res.string.playback, Icons.Rounded.Tune),
-    APPEARANCE(Res.string.appearance, Icons.Rounded.Brightness4),
-    PERFORMANCE(Res.string.performance, Icons.Rounded.Animation),
-    LOCAL_MUSIC(Res.string.local_music, Icons.Rounded.LibraryMusic),
-    STORAGE(Res.string.storage, Icons.Rounded.Storage),
-    YOUR_DATA(Res.string.your_data, Icons.Rounded.BarChart),
-    MISCELLANEOUS(Res.string.miscellaneous, Icons.Rounded.Apps),
-    LANGUAGE(Res.string.language, Icons.Rounded.Language),
-    ADVANCED(Res.string.advanced_options, Icons.Rounded.Tune),
+private val IosPlaybackMode.label get() = when (this) {
+    IosPlaybackMode.REGULAR_YOUTUBE -> Res.string.regular_youtube_only
+    IosPlaybackMode.REGULAR_YOUTUBE_WITH_ADDONS -> Res.string.regular_youtube_with_addons
+    IosPlaybackMode.YOUTUBE_MUSIC -> Res.string.ios_playback_youtube_music
 }
 
-/** Shown as rows on the main settings page, not as pages of their own: each holds one or a few rows. */
-private val inlineCategories = setOf(SettingsCategory.CONNECTIONS, SettingsCategory.DOWNLOADS, SettingsCategory.LANGUAGE)
+private val IosPlaybackMode.shortLabel get() = when (this) {
+    IosPlaybackMode.YOUTUBE_MUSIC -> Res.string.ios_playback_youtube_music
+    IosPlaybackMode.REGULAR_YOUTUBE -> Res.string.route_short_youtube
+    IosPlaybackMode.REGULAR_YOUTUBE_WITH_ADDONS -> Res.string.route_short_youtube
+}
+
+/** What the route changes, shown under its choice: the regular YouTube routes turn some things off. */
+private val IosPlaybackMode.effects get() = when (this) {
+    IosPlaybackMode.YOUTUBE_MUSIC -> Res.string.route_effects_youtube_music
+    IosPlaybackMode.REGULAR_YOUTUBE -> Res.string.route_effects_youtube
+    IosPlaybackMode.REGULAR_YOUTUBE_WITH_ADDONS -> Res.string.route_effects_youtube_lossless
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -194,8 +204,23 @@ fun SettingsScreen(
     playerPreferencesSubtitle: String? = null,
     onHomeLayout: (() -> Unit)? = null,
     onProxySettings: (() -> Unit)? = null,
+    /**
+     * The category this screen shows when the caller pushes categories as pages of its own (Laya's iOS
+     * and Android stacks, so a back swipe closes one). Without [onOpenCategory] the screen keeps its
+     * own open page in [SettingsPages], as upstream's does.
+     */
     category: SettingsCategory? = null,
-    onOpenCategory: (SettingsCategory) -> Unit,
+    iosPlaybackMode: IosPlaybackMode = IosPlaybackMode.YOUTUBE_MUSIC,
+    onIosPlaybackModeChange: ((IosPlaybackMode) -> Unit)? = null,
+    /** iOS's in-app proxy scope: 0 off, 1 lists only, 2 all traffic. */
+    iosProxyScope: Int = 0,
+    onIosProxyScopeChange: ((Int) -> Unit)? = null,
+    /** A connection change saved but not yet in effect: it applies on the next launch. */
+    restartPending: Boolean = false,
+    /** Closes the app so such a change applies; null where the platform can't. */
+    onQuitApp: (() -> Unit)? = null,
+    onOpenCategory: ((SettingsCategory) -> Unit)? = null,
+    scrollState: ScrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) },
 ) {
     val host = SettingsExtras.host
     val engineOptions = host.hasEngineOptions
@@ -218,6 +243,7 @@ fun SettingsScreen(
     val reverbEnabled by AppSettings.reverbEnabled.collectAsStateWithLifecycle()
     val reverb by AppSettings.reverb.collectAsStateWithLifecycle()
     val nerdStats by AppSettings.showNerdStats.collectAsStateWithLifecycle()
+    val bestPart by AppSettings.showBestPart.collectAsStateWithLifecycle()
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val systemFont by AppSettings.systemFont.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
@@ -236,6 +262,7 @@ fun SettingsScreen(
     val syncedLyrics by AppSettings.syncedLyrics.collectAsStateWithLifecycle()
     val lyricsSources by AppSettings.lyricsSources.collectAsStateWithLifecycle()
     val translationLanguage by AppSettings.translationLanguage.collectAsStateWithLifecycle()
+    val retainedLyricsMode by AppSettings.retainedLyricsMode.collectAsStateWithLifecycle()
     val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
     val outputPcmMode by AppSettings.outputPcmMode.collectAsStateWithLifecycle()
     val preferUsbDac by AppSettings.preferUsbDac.collectAsStateWithLifecycle()
@@ -249,12 +276,14 @@ fun SettingsScreen(
     val downloadQuality by AppSettings.downloadQuality.collectAsStateWithLifecycle()
     val wifiOnlyDownloads by AppSettings.wifiOnlyDownloads.collectAsStateWithLifecycle()
     val exportDownloads by AppSettings.exportDownloads.collectAsStateWithLifecycle()
+    val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
     val stopOnTaskRemoved by AppSettings.stopOnTaskRemoved.collectAsStateWithLifecycle()
     val hideVolumeBar by AppSettings.hideVolumeBar.collectAsStateWithLifecycle()
     val hideStatusBarInPlayer by AppSettings.hideStatusBarInPlayer.collectAsStateWithLifecycle()
     val hideSongStatus by AppSettings.hideSongStatus.collectAsStateWithLifecycle()
     val showQueueHistory by AppSettings.showQueueHistory.collectAsStateWithLifecycle()
     val swipeToPlayNext by AppSettings.swipeToPlayNext.collectAsStateWithLifecycle()
+    val hideAiSongs by AppSettings.hideAiSongs.collectAsStateWithLifecycle()
     val dontRepeatSuggestions by AppSettings.dontRepeatSuggestions.collectAsStateWithLifecycle()
     val preferMusicOnly by AppSettings.preferMusicOnly.collectAsStateWithLifecycle()
     val independentVolume by AppSettings.independentVolume.collectAsStateWithLifecycle()
@@ -288,6 +317,7 @@ fun SettingsScreen(
     var picking by remember { mutableStateOf<QualityTarget?>(null) }
     var pickingDownloadQuality by remember { mutableStateOf(false) }
     var pickingAutomixPerformance by remember { mutableStateOf(false) }
+    var pickingIosPlaybackMode by remember { mutableStateOf(false) }
 
     val localMusicFolder = host.rememberLocalFolder(localMusicFolderUri)
     // What the last export or import did, shown on the row that did it rather
@@ -298,20 +328,24 @@ fun SettingsScreen(
     var importStatus by remember { mutableStateOf<String?>(null) }
     var confirmImport by remember { mutableStateOf(false) }
     var confirmClearSongCache by remember { mutableStateOf(false) }
+    var confirmClearAllCache by remember { mutableStateOf(false) }
     val backup = host.rememberBackup(onExported = { exportStatus = it }, onImported = { importStatus = it })
     val version = host.versionName()
 
     // Made fresh on every pass rather than remembered: it tallies the rows
     // that answered to the query, and that tally has to start from zero each
     // time the query changes.
-    val searching = category == null && searchQuery.isNotBlank()
-    val search = SettingsSearch(if (searching) searchQuery else "")
-    // A category of one or two rows is shown on the main page itself rather than as a page to open.
-    fun show(group: SettingsCategory) = searching || category == group || (category == null && group in inlineCategories)
+    // Settings open on the account and a list of categories, as Melo's do; a category shows its
+    // own groups. A search reaches every row whatever page is open.
+    // The open page is held outside the screen so the app's own back button (in its top bar)
+    // closes it first, as it does a pushed page; Settings draws no back arrow of its own.
+    val pageName by SettingsPages.open.collectAsStateWithLifecycle()
+    val page = if (onOpenCategory != null) category else SettingsCategory.entries.firstOrNull { it.name == pageName }
+    val search = SettingsSearch(searchQuery, page)
+    PlatformBackHandler(enabled = onOpenCategory == null && page != null && searchQuery.isBlank()) { SettingsPages.closePage() }
 
     // What is left after a keystroke is a different list, and the offset the
     // last one was scrolled to means nothing in it.
-    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     var isFirstSearchComposition by remember { mutableStateOf(true) }
     LaunchedEffect(searchQuery) {
         if (isFirstSearchComposition) {
@@ -332,187 +366,265 @@ fun SettingsScreen(
             .padding(contentPadding),
     ) {
         Text(
-            text = stringResource(category?.title ?: Res.string.settings),
+            text = page?.takeUnless { search.searching }?.let { stringResource(it.title) } ?: stringResource(Res.string.settings),
             style = MaterialTheme.typography.displayLarge,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp),
         )
-        if (category == null) {
-            SearchField(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                onSubmit = {},
-                placeholder = stringResource(Res.string.settings_search_hint),
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp),
-                trailing = {
-                    com.music.laya.ui.components.VoiceSearchButton(onResult = { searchQuery = it }, onPartial = { searchQuery = it })
-                },
-            )
+        // Back to the top only when this screen switches page itself. Coming back to a page (iOS pushes each category,
+        // and the front page is recomposed on return) restores where it was scrolled to instead of jumping up.
+        var scrolledPage by rememberSaveable { mutableStateOf(page?.name) }
+        LaunchedEffect(page) {
+            if (page?.name != scrolledPage) {
+                scrolledPage = page?.name
+                scrollState.scrollTo(0)
+            }
+        }
+        if (page == null || search.searching) SearchField(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            onSubmit = {},
+            placeholder = stringResource(Res.string.settings_search_hint),
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp),
+            trailing = {
+                com.music.laya.ui.components.VoiceSearchButton(onResult = { searchQuery = it }, onPartial = { searchQuery = it })
+            },
+        )
 
-            // What people come to settings to change most: the player and the home page, one group under the search.
-            if (onPlayerPreferences != null || onHomeLayout != null) SearchableSettingsGroup(search) {
-                if (onPlayerPreferences != null) {
-                    val title = stringResource(Res.string.player_preferences)
-                    val subtitle = playerPreferencesSubtitle ?: stringResource(Res.string.android_player_preferences_subtitle)
-                    row(title, subtitle, "font", "가사", "lyrics", "좋아요", "Android Auto", "CarPlay") {
-                        SettingsRow(icon = Icons.Rounded.Tune, title = title, subtitle = subtitle, onClick = onPlayerPreferences)
-                    }
+        SearchableSettingsGroup(search, category = null) {
+            if (onAccountScrobbling != null) {
+                val accountTitle = stringResource(Res.string.account_integrations)
+                // What the row opens is the scrobbling screen, so the services it
+                // signs into are worth typing at this field even though none of
+                // them is named on the row itself.
+                row(accountTitle, "scrobbling", "last.fm", "listenbrainz") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Person,
+                        title = accountTitle,
+                        subtitle = account?.email?.takeIf { it.isNotBlank() }
+                            ?: stringResource(if (signedIn) Res.string.signed_in else Res.string.not_signed_in),
+                        onClick = onAccountScrobbling,
+                    )
                 }
-                if (onHomeLayout != null) {
-                    val title = stringResource(Res.string.home_sections)
-                    val subtitle = stringResource(Res.string.home_sections_subtitle)
-                    row(title, subtitle, "My Playlist", "추천", "recommendations", "reorder") {
-                        SettingsRow(icon = Icons.Rounded.Apps, title = title, subtitle = subtitle, onClick = onHomeLayout)
+            }
+            // Sits with the account rather than with Playback: a party is up to
+            // five signed-in people, and being signed in is the whole of what
+            // the row needs before it will do anything.
+            if (onListenTogether != null) {
+                val listenTogetherTitle = stringResource(Res.string.listen_together)
+                row(listenTogetherTitle, "jam", "party", "sync", "friends") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Groups,
+                        title = listenTogetherTitle,
+                        subtitle = party.code?.let {
+                            stringResource(Res.string.listen_together_in_party, it)
+                        } ?: stringResource(Res.string.listen_together_subtitle),
+                        badge = party.memberCount.takeIf { it > 1 }?.toString(),
+                        onClick = onListenTogether,
+                    )
+                }
+            }
+        }
+
+        // The row that used to sit at the top of this group was called
+        // "Lossless / HQ Audio" and toggled `SourceRegistry.setModuleEnabled` —
+        // it switched the *module source* on and off, not lossless. Sources
+        // above lists that as the module's own row now. Lossless itself is no
+        // longer a setting at all — see
+        // [SourceResolver.requestForNow][com.music.laya.data.sources.SourceResolver.requestForNow].
+        if (page == null && !search.searching) {
+            // Melo's order: what the app looks like, what you listen to, how the app behaves, and about it.
+            for ((section, categories) in SETTINGS_SECTIONS) {
+                SettingsGroup(header = stringResource(section)) {
+                    categories.forEachIndexed { index, category ->
+                        if (index > 0) RowDivider()
+                        SettingsRow(
+                            icon = category.icon,
+                            title = stringResource(category.title),
+                            subtitle = stringResource(category.subtitle),
+                            onClick = { onOpenCategory?.invoke(category) ?: run { SettingsPages.open.value = category.name } },
+                        )
                     }
                 }
             }
+        }
 
-            // Who is listening, where the audio comes from and at what quality, and the way out to the network:
-            // the rows set up once and revisited when something sounds wrong, together rather than two categories deep.
-            SearchableSettingsGroup(search) {
-                if (onAccountScrobbling != null) {
-                    val accountTitle = stringResource(Res.string.account_integrations)
-                    // What the row opens is the scrobbling screen, so the services it
-                    // signs into are worth typing at this field even though none of
-                    // them is named on the row itself.
-                    row(accountTitle, "scrobbling", "last.fm", "listenbrainz") {
+        // Where the music comes from and how it gets here: the playback route, the proxy, and below them the sources and
+        // quality. These were spread over Playback, Audio quality and the front page.
+        if (onIosPlaybackModeChange != null || onIosProxyScopeChange != null || onProxySettings != null) {
+            SearchableSettingsGroup(search, SettingsCategory.SOURCES, header = stringResource(Res.string.settings_route_header)) {
+                if (onIosPlaybackModeChange != null) {
+                    val title = stringResource(Res.string.ios_playback_mode)
+                    // Two routes: YouTube uses the lossless sources when any are on, and goes straight to YouTube when not.
+                    val modes = listOf(IosPlaybackMode.YOUTUBE_MUSIC, IosPlaybackMode.REGULAR_YOUTUBE_WITH_ADDONS)
+                    row(title, "youtube", "youtube music", "addon", "lossless", "route", "재생 경로") {
                         SettingsRow(
-                            icon = Icons.Rounded.Person,
-                            title = accountTitle,
-                            subtitle = account?.email?.takeIf { it.isNotBlank() }
-                                ?: stringResource(if (signedIn) Res.string.signed_in else Res.string.not_signed_in),
-                            onClick = onAccountScrobbling,
+                            icon = Icons.Rounded.SmartDisplay,
+                            title = title,
+                            subtitle = stringResource(iosPlaybackMode.effects),
+                        )
+                        SegmentedControl(
+                            options = modes.map { stringResource(it.shortLabel) },
+                            selectedIndex = modes.indexOf(iosPlaybackMode).coerceAtLeast(0),
+                            onSelect = { onIosPlaybackModeChange(modes[it]) },
+                            modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                         )
                     }
                 }
-                if (onSources != null) {
-                    val sourceTitle = stringResource(Res.string.source)
-                    val sourceSubtitle = stringResource(Res.string.sources_subtitle)
-                    row(sourceTitle, sourceSubtitle, "addon", "lossless") {
+                if (onIosProxyScopeChange != null) {
+                    val title = stringResource(Res.string.settings_proxy_scope)
+                    row(title, "proxy", "wireguard", "vpn", "프록시") {
                         SettingsRow(
-                            icon = Icons.Rounded.Extension,
-                            title = sourceTitle,
-                            subtitle = sourceSubtitle,
-                            onClick = onSources,
-                        )
-                    }
-                }
-                val onWifiTitle = stringResource(Res.string.on_wifi)
-                row(onWifiTitle, "wi-fi", "streaming quality", available = qualityOptions) {
-                    SettingsRow(
-                        icon = Icons.Rounded.Wifi,
-                        title = onWifiTitle,
-                        badge = stringResource(Res.string.in_use).takeIf { metered == false },
-                        value = wifiQuality.localizedLabel(),
-                        onClick = { picking = QualityTarget.WIFI },
-                    )
-                }
-                val onMobileDataTitle = stringResource(Res.string.on_mobile_data)
-                row(onMobileDataTitle, "cellular", "streaming quality", available = qualityOptions) {
-                    SettingsRow(
-                        icon = Icons.Rounded.SignalCellularAlt,
-                        title = onMobileDataTitle,
-                        badge = stringResource(Res.string.in_use).takeIf { metered == true },
-                        value = cellularQuality.localizedLabel(),
-                        onClick = { picking = QualityTarget.CELLULAR },
-                    )
-                }
-                // Sits with the quality ceilings rather than with Playback: it
-                // decides which version of a track gets fetched, the same question
-                // the two rows above answer, and not how one is played back.
-                //
-                // Greyed rather than hidden where the device can't decode E-AC-3.
-                // A missing row reads as a feature the app doesn't have; a disabled
-                // one with a reason under it is the difference between "Laya
-                // has no Atmos" and "this phone has no Dolby decoder", and only the
-                // second is true. The stored preference is left untouched either
-                // way — see [AppSettings.dolbyAtmos].
-                if (dolbyAtmosSupported != null) {
-                    val dolbyAtmosTitle = stringResource(Res.string.dolby_atmos)
-                    row(dolbyAtmosTitle, "surround", "e-ac-3") {
-                        SettingsRow(
-                            iconPainter = painterResource(Res.drawable.ic_dolby_atmos),
-                            title = dolbyAtmosTitle,
+                            icon = Icons.Rounded.Dns,
+                            title = title,
                             subtitle = stringResource(
-                                if (dolbyAtmosSupported) {
-                                    Res.string.dolby_atmos_subtitle
-                                } else {
-                                    Res.string.dolby_atmos_unavailable
+                                when (iosProxyScope) {
+                                    1 -> Res.string.settings_proxy_scope_lists_subtitle
+                                    2 -> Res.string.settings_proxy_scope_all_subtitle
+                                    else -> Res.string.settings_proxy_scope_off_subtitle
                                 },
                             ),
-                            enabled = dolbyAtmosSupported,
+                        )
+                        SegmentedControl(
+                            options = listOf(
+                                stringResource(Res.string.settings_proxy_scope_off),
+                                stringResource(Res.string.settings_proxy_scope_lists),
+                                stringResource(Res.string.settings_proxy_scope_all),
+                            ),
+                            selectedIndex = iosProxyScope.coerceIn(0, 2),
+                            onSelect = onIosProxyScopeChange,
+                            modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                        )
+                    }
+                }
+                if (restartPending && onQuitApp != null) {
+                    val title = stringResource(Res.string.settings_restart_pending)
+                    row(title, "restart", "proxy", "재시작") {
+                        SettingsRow(
+                            title = title,
+                            subtitle = stringResource(Res.string.settings_restart_pending_subtitle),
                             trailing = {
-                                Switch(
-                                    checked = dolbyAtmos && dolbyAtmosSupported,
-                                    onCheckedChange = AppSettings::setDolbyAtmos,
-                                    enabled = dolbyAtmosSupported,
-                                    colors = SwitchDefaults.colors(
-                                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                        checkedBorderColor = MaterialTheme.colorScheme.primary,
-                                    ),
-                                )
+                                androidx.compose.material3.TextButton(onClick = onQuitApp) {
+                                    Text(stringResource(Res.string.quit_app), color = MaterialTheme.colorScheme.error)
+                                }
                             },
-                            onClick = { AppSettings.setDolbyAtmos(!dolbyAtmos) },
                         )
                     }
                 }
                 if (onProxySettings != null) {
                     val title = stringResource(Res.string.settings_proxy_title)
                     val subtitle = "WireGuard · HTTP · HTTPS · SOCKS5"
-                    row(title, subtitle, "network", "연결") {
-                        SettingsRow(icon = Icons.Rounded.Dns, title = title, subtitle = subtitle, onClick = onProxySettings)
-                    }
-                }
-            }
-
-            if (!searching) {
-                val categories = SettingsCategory.entries.filter {
-                    when (it) {
-                        // Every row it had now sits in the second group above.
-                        SettingsCategory.AUDIO_QUALITY -> false
-                        // Its rows sit on this page below the list.
-                        in inlineCategories -> false
-                        // Smart alignment is the only row left (Detailed audio info moved to Appearance).
-                        SettingsCategory.ADVANCED -> engineOptions
-                        SettingsCategory.PERFORMANCE -> refreshRates != null
-                        SettingsCategory.LOCAL_MUSIC -> localMusicFolder != null
-                        SettingsCategory.STORAGE -> host.hasSongCache
-                        else -> true
-                    }
-                }
-                SettingsGroup {
-                    categories.forEachIndexed { index, entry ->
-                        if (index > 0) RowDivider()
-                        SettingsRow(icon = entry.icon, title = stringResource(entry.title), onClick = { onOpenCategory(entry) })
+                    row(title, subtitle, "network", "proxy", "연결", "프록시") {
+                        SettingsRow(icon = Icons.Rounded.Tune, title = title, subtitle = subtitle, onClick = onProxySettings)
                     }
                 }
             }
         }
 
-        if (onListenTogether != null && show(SettingsCategory.CONNECTIONS)) SearchableSettingsGroup(search) {
-            // Sits with the account rather than with Playback: a party is up to
-            // five signed-in people, and being signed in is the whole of what
-            // the row needs before it will do anything.
-            val listenTogetherTitle = stringResource(Res.string.listen_together)
-            row(listenTogetherTitle, "jam", "party", "sync", "friends") {
+        SearchableSettingsGroup(search, SettingsCategory.SOURCES, header = stringResource(Res.string.audio_quality)) {
+            if (onSources != null) {
+                val sourceTitle = stringResource(Res.string.source)
+                val sourceSubtitle = stringResource(Res.string.sources_subtitle)
+                row(sourceTitle, sourceSubtitle, "addon", "lossless") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Extension,
+                        title = sourceTitle,
+                        subtitle = sourceSubtitle,
+                        onClick = onSources,
+                    )
+                }
+                // One line: it qualifies the Sources row rather than being a
+                // setting of its own. Off for a party — holding each fetch until
+                // a track is about to play would leave this phone behind.
+                val reverifyTitle = stringResource(Res.string.lossless_auto_reverify)
+                row(reverifyTitle, "tidal", "qobuz", "verify", "session", "인증", divided = false) {
+                    val autoReverify by AppSettings.losslessAutoReverify.collectAsStateWithLifecycle()
+                    SettingsSubRow(
+                        title = reverifyTitle,
+                        checked = autoReverify,
+                        onCheckedChange = AppSettings::setLosslessAutoReverify,
+                        subtitle = stringResource(Res.string.lossless_auto_reverify_subtitle),
+                    )
+                }
+                val directSourceTitle = stringResource(Res.string.direct_source_stream)
+                row(directSourceTitle, "addon", "direct", "prefetch", "read-ahead", divided = false, available = host.hasDirectSourceStream) {
+                    SettingsSubRow(
+                        title = directSourceTitle,
+                        checked = directSourceStream && !(party.code != null),
+                        onCheckedChange = { if (!(party.code != null)) AppSettings.setDirectSourceStream(it) },
+                        subtitle = stringResource(
+                            if ((party.code != null)) Res.string.direct_source_stream_in_party else Res.string.direct_source_stream_subtitle,
+                        ),
+                    )
+                }
+            }
+            val onWifiTitle = stringResource(Res.string.on_wifi)
+            row(onWifiTitle, "wi-fi", "streaming quality", available = qualityOptions) {
                 SettingsRow(
-                    icon = Icons.Rounded.Groups,
-                    title = listenTogetherTitle,
-                    subtitle = party.code?.let {
-                        stringResource(Res.string.listen_together_in_party, it)
-                    } ?: stringResource(Res.string.listen_together_subtitle),
-                    badge = party.memberCount.takeIf { it > 1 }?.toString(),
-                    onClick = onListenTogether,
+                    icon = Icons.Rounded.Wifi,
+                    title = onWifiTitle,
+                    badge = stringResource(Res.string.in_use).takeIf { metered == false },
+                    value = wifiQuality.localizedLabel(),
+                    onClick = { picking = QualityTarget.WIFI },
                 )
             }
+            val onMobileDataTitle = stringResource(Res.string.on_mobile_data)
+            row(onMobileDataTitle, "cellular", "streaming quality", available = qualityOptions) {
+                SettingsRow(
+                    icon = Icons.Rounded.SignalCellularAlt,
+                    title = onMobileDataTitle,
+                    badge = stringResource(Res.string.in_use).takeIf { metered == true },
+                    value = cellularQuality.localizedLabel(),
+                    onClick = { picking = QualityTarget.CELLULAR },
+                )
+            }
+            // Sits with the quality ceilings rather than with Playback: it
+            // decides which version of a track gets fetched, the same question
+            // the two rows above answer, and not how one is played back.
+            //
+            // Greyed rather than hidden where the device can't decode E-AC-3.
+            // A missing row reads as a feature the app doesn't have; a disabled
+            // one with a reason under it is the difference between "Laya
+            // has no Atmos" and "this phone has no Dolby decoder", and only the
+            // second is true. The stored preference is left untouched either
+            // way — see [AppSettings.dolbyAtmos].
+            if (dolbyAtmosSupported != null) {
+                val dolbyAtmosTitle = stringResource(Res.string.dolby_atmos)
+                row(dolbyAtmosTitle, "surround", "e-ac-3") {
+                    SettingsRow(
+                        iconPainter = painterResource(Res.drawable.ic_dolby_atmos),
+                        title = dolbyAtmosTitle,
+                        subtitle = stringResource(
+                            if (dolbyAtmosSupported) {
+                                Res.string.dolby_atmos_subtitle
+                            } else {
+                                Res.string.dolby_atmos_unavailable
+                            },
+                        ),
+                        enabled = dolbyAtmosSupported,
+                        trailing = {
+                            Switch(
+                                checked = dolbyAtmos && dolbyAtmosSupported,
+                                onCheckedChange = AppSettings::setDolbyAtmos,
+                                enabled = dolbyAtmosSupported,
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                    checkedBorderColor = MaterialTheme.colorScheme.primary,
+                                ),
+                            )
+                        },
+                        onClick = { AppSettings.setDolbyAtmos(!dolbyAtmos) },
+                    )
+                }
+            }
         }
 
-        // Its own group rather than rows bolted onto the quality rows, because a
+        // Its own group rather than rows bolted onto the two above, because a
         // download is not a third kind of connection. The ceilings answer "what
         // does this minute cost"; these answer "what am I keeping, and when may
         // it be fetched" — and those two questions only make sense read
         // together, which is what puts them side by side here.
-        if (host.hasDownloads && show(SettingsCategory.DOWNLOADS)) SearchableSettingsGroup(search, header = if (searching || category == null) stringResource(Res.string.downloads) else null) {
+        if (host.hasDownloads) SearchableSettingsGroup(search, SettingsCategory.STORAGE, header = stringResource(Res.string.downloads)) {
             val downloadQualityTitle = stringResource(Res.string.download_quality)
             row(downloadQualityTitle, "offline", "lossless") {
                 SettingsRow(
@@ -546,7 +658,7 @@ fun SettingsScreen(
             }
         }
 
-        if (show(SettingsCategory.PLAYBACK)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.playback) else null) {
+        SearchableSettingsGroup(search, SettingsCategory.PLAYBACK, header = stringResource(Res.string.playback)) {
             val preferMusicOnlyTitle = stringResource(Res.string.prefer_music_only)
             // Not an engine option: both phones' players decide a music video's picture by it.
             row(preferMusicOnlyTitle, "video", "audio", "music video") {
@@ -815,7 +927,7 @@ fun SettingsScreen(
             }
         }
 
-        if (show(SettingsCategory.APPEARANCE)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.appearance) else null) {
+        SearchableSettingsGroup(search, SettingsCategory.APPEARANCE, header = stringResource(Res.string.appearance)) {
             val themeTitle = stringResource(Res.string.theme)
             row(themeTitle, "dark mode", "light mode") {
                 SettingsRow(icon = Icons.Rounded.Brightness4, title = themeTitle)
@@ -824,6 +936,46 @@ fun SettingsScreen(
                     selectedIndex = ThemeMode.entries.indexOf(theme),
                     onSelect = { AppSettings.setThemeMode(ThemeMode.entries[it]) },
                     modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                )
+            }
+            val colorBackgroundTitle = stringResource(Res.string.color_background)
+            row(colorBackgroundTitle, "ambient", "background", "artwork", "colour", "color") {
+                val colorBackground by AppSettings.colorBackground.collectAsStateWithLifecycle()
+                SettingsRow(
+                    icon = Icons.Rounded.Gradient,
+                    title = colorBackgroundTitle,
+                    subtitle = stringResource(Res.string.color_background_subtitle),
+                    trailing = {
+                        Switch(
+                            checked = colorBackground,
+                            onCheckedChange = AppSettings::setColorBackground,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedBorderColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    },
+                    onClick = { AppSettings.setColorBackground(!colorBackground) },
+                )
+            }
+            val splashScreenTitle = stringResource(Res.string.splash_screen)
+            row(splashScreenTitle, "splash", "launch", "startup", "logo", "animation") {
+                val splashScreen by AppSettings.splashScreen.collectAsStateWithLifecycle()
+                SettingsRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = splashScreenTitle,
+                    subtitle = stringResource(Res.string.splash_screen_subtitle),
+                    trailing = {
+                        Switch(
+                            checked = splashScreen,
+                            onCheckedChange = AppSettings::setSplashScreen,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedBorderColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    },
+                    onClick = { AppSettings.setSplashScreen(!splashScreen) },
                 )
             }
             val systemFontTitle = stringResource(Res.string.system_font)
@@ -909,6 +1061,17 @@ fun SettingsScreen(
                     },
                     onClick = { AppSettings.setLiquidGlass(!liquidGlass) },
                 )
+            }
+        }
+
+        // The player page: the player's own preferences (iOS: lyrics font, buttons, CarPlay), then cover and lyrics.
+        SearchableSettingsGroup(search, SettingsCategory.PLAYER, header = stringResource(Res.string.settings_player_cover)) {
+            if (onPlayerPreferences != null) {
+                val title = stringResource(Res.string.player_preferences)
+                val subtitle = playerPreferencesSubtitle ?: stringResource(Res.string.android_player_preferences_subtitle)
+                row(title, subtitle, "font", "가사", "lyrics", "좋아요", "Android Auto", "CarPlay") {
+                    SettingsRow(icon = Icons.Rounded.Tune, title = title, subtitle = subtitle, onClick = onPlayerPreferences)
+                }
             }
             // Left out where the player won't honour it: a window too wide for
             // the player to fill and too narrow to stand a page beside it keeps
@@ -1074,6 +1237,9 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        SearchableSettingsGroup(search, SettingsCategory.PLAYER, header = stringResource(Res.string.settings_player_lyrics)) {
             val syncedLyricsTitle = stringResource(Res.string.synced_lyrics)
             // Same reasoning as Animated cover art above: the lyrics source and
             // translation rows are only here while this is on.
@@ -1100,7 +1266,7 @@ fun SettingsScreen(
             // connection — which is the part worth being able to narrow.
             if (syncedLyrics) {
                 val lyricsBlurTitle = stringResource(Res.string.blur_unfocused_lyrics)
-                row(lyricsBlurTitle, "lyrics", "blur", available = onPlayerPreferences == null) {
+                row(lyricsBlurTitle, "lyrics", "blur") {
                     SettingsRow(
                         icon = Icons.Rounded.BlurOn,
                         title = lyricsBlurTitle,
@@ -1133,6 +1299,25 @@ fun SettingsScreen(
                         )
                     }
                 }
+                val retainLyricsModeTitle = stringResource(Res.string.retain_lyrics_mode)
+                row(retainLyricsModeTitle, "lyrics", "translation", "romanization") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Translate,
+                        title = retainLyricsModeTitle,
+                        subtitle = stringResource(Res.string.retain_lyrics_mode_subtitle),
+                        trailing = {
+                            Switch(
+                                checked = retainedLyricsMode != null,
+                                onCheckedChange = AppSettings::setRetainLyricsMode,
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                    checkedBorderColor = MaterialTheme.colorScheme.primary,
+                                ),
+                            )
+                        },
+                        onClick = { AppSettings.setRetainLyricsMode(retainedLyricsMode == null) },
+                    )
+                }
                 if (onTranslationLanguage != null) {
                     val translationLanguageTitle = stringResource(Res.string.translation_language)
                     row(translationLanguageTitle, "lyrics", "translate") {
@@ -1150,29 +1335,142 @@ fun SettingsScreen(
                     }
                 }
             }
-            // What the player shows about the stream: read as a display option, not an experiment.
-            val showNerdStatsTitle = stringResource(Res.string.show_nerd_stats)
-            row(showNerdStatsTitle, "debug", "bitrate", "codec") {
+        }
+
+        // The Home dials, ported from Melo (GPL-3.0) along with their settings:
+        // everything past the first switch shapes the Speed Dial, so it goes
+        // with it while the dial is off.
+        val homeSpeedDial by AppSettings.homeSpeedDial.collectAsStateWithLifecycle()
+        val homeArtistDial by AppSettings.homeArtistDial.collectAsStateWithLifecycle()
+        val homeLuckyTile by AppSettings.homeLuckyTile.collectAsStateWithLifecycle()
+        val homeDialSource by AppSettings.homeDialSource.collectAsStateWithLifecycle()
+        val homeDialRows by AppSettings.homeDialRows.collectAsStateWithLifecycle()
+        val homeDialTileStyle by AppSettings.homeDialTileStyle.collectAsStateWithLifecycle()
+        val homeDialLabels by AppSettings.homeDialLabels.collectAsStateWithLifecycle()
+        val homeDialPinIcon by AppSettings.homeDialPinIcon.collectAsStateWithLifecycle()
+        val homeDialNewReleaseTags by AppSettings.homeDialNewReleaseTags.collectAsStateWithLifecycle()
+        val hiddenFromDial by AppSettings.hiddenFromDial.collectAsStateWithLifecycle()
+        SearchableSettingsGroup(search, SettingsCategory.HOME, header = stringResource(Res.string.settings_home)) {
+            if (onHomeLayout != null) {
+                val title = stringResource(Res.string.home_sections)
+                val subtitle = stringResource(Res.string.home_sections_subtitle)
+                row(title, subtitle, "My Playlist", "추천", "recommendations", "reorder") {
+                    SettingsRow(icon = Icons.Rounded.Apps, title = title, subtitle = subtitle, onClick = onHomeLayout)
+                }
+            }
+            val speedDialTitle = stringResource(Res.string.settings_home_speed_dial)
+            // Carries the keywords of the rows that only appear once it is on.
+            row(speedDialTitle, "tiles", "pins", "artists", "lucky", "random", "dice") {
                 SettingsRow(
-                    icon = Icons.Rounded.BarChart,
-                    title = showNerdStatsTitle,
-                    subtitle = stringResource(Res.string.show_nerd_stats_subtitle),
+                    icon = Icons.Rounded.Apps,
+                    title = speedDialTitle,
+                    subtitle = stringResource(Res.string.settings_home_speed_dial_subtitle),
                     trailing = {
                         Switch(
-                            checked = nerdStats,
-                            onCheckedChange = AppSettings::setShowNerdStats,
+                            checked = homeSpeedDial,
+                            onCheckedChange = AppSettings::setHomeSpeedDial,
                             colors = SwitchDefaults.colors(
                                 checkedTrackColor = MaterialTheme.colorScheme.primary,
                                 checkedBorderColor = MaterialTheme.colorScheme.primary,
                             ),
                         )
                     },
-                    onClick = { AppSettings.setShowNerdStats(!nerdStats) },
+                    onClick = { AppSettings.setHomeSpeedDial(!homeSpeedDial) },
                 )
+            }
+            if (homeSpeedDial) {
+                val artistDialTitle = stringResource(Res.string.settings_home_artist_dial)
+                row(artistDialTitle, "artists", divided = false) {
+                    SettingsSubRow(
+                        title = artistDialTitle,
+                        checked = homeArtistDial,
+                        onCheckedChange = AppSettings::setHomeArtistDial,
+                    )
+                }
+                val luckyTileTitle = stringResource(Res.string.settings_home_lucky_tile)
+                row(luckyTileTitle, "lucky", "random", "dice", "shuffle", divided = false) {
+                    SettingsSubRow(
+                        title = luckyTileTitle,
+                        checked = homeLuckyTile,
+                        onCheckedChange = AppSettings::setHomeLuckyTile,
+                    )
+                }
+                val dialSourceTitle = stringResource(Res.string.settings_home_dial_source)
+                row(dialSourceTitle, "youtube", "history", "tiles") {
+                    SettingsRow(icon = Icons.Rounded.History, title = dialSourceTitle)
+                    SegmentedControl(
+                        options = listOf(
+                            stringResource(Res.string.settings_home_dial_source_youtube),
+                            stringResource(Res.string.settings_home_dial_source_history),
+                        ),
+                        selectedIndex = HomeDialSource.entries.indexOf(homeDialSource),
+                        onSelect = { AppSettings.setHomeDialSource(HomeDialSource.entries[it]) },
+                        modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                    )
+                }
+                val dialRowsTitle = stringResource(Res.string.settings_home_dial_rows)
+                row(dialRowsTitle, "rows", "grid", "size") {
+                    val rowChoices = AppSettings.HOME_DIAL_ROWS.toList()
+                    SettingsRow(icon = Icons.Rounded.GridView, title = dialRowsTitle)
+                    SegmentedControl(
+                        options = rowChoices.map { stringResource(Res.string.settings_home_dial_grid, it) },
+                        selectedIndex = rowChoices.indexOf(homeDialRows),
+                        onSelect = { AppSettings.setHomeDialRows(rowChoices[it]) },
+                        modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                    )
+                }
+                val tileStyleTitle = stringResource(Res.string.settings_home_dial_tile_style)
+                row(tileStyleTitle, "edge", "glass", "plain", "rim", "tiles") {
+                    SettingsRow(icon = Icons.Rounded.BlurOn, title = tileStyleTitle)
+                    SegmentedControl(
+                        options = listOf(
+                            stringResource(Res.string.settings_home_dial_tile_style_plain),
+                            stringResource(Res.string.settings_home_dial_tile_style_edge),
+                            stringResource(Res.string.settings_home_dial_tile_style_glass),
+                        ),
+                        selectedIndex = HomeDialTileStyle.entries.indexOf(homeDialTileStyle),
+                        onSelect = { AppSettings.setHomeDialTileStyle(HomeDialTileStyle.entries[it]) },
+                        modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                    )
+                }
+                val dialLabelsTitle = stringResource(Res.string.settings_home_dial_labels)
+                row(dialLabelsTitle, "titles", "labels", divided = false) {
+                    SettingsSubRow(
+                        title = dialLabelsTitle,
+                        checked = homeDialLabels,
+                        onCheckedChange = AppSettings::setHomeDialLabels,
+                    )
+                }
+                val dialPinIconTitle = stringResource(Res.string.settings_home_dial_pin_icon)
+                row(dialPinIconTitle, "pin", "badge", divided = false) {
+                    SettingsSubRow(
+                        title = dialPinIconTitle,
+                        checked = homeDialPinIcon,
+                        onCheckedChange = AppSettings::setHomeDialPinIcon,
+                    )
+                }
+                val dialNewTagsTitle = stringResource(Res.string.settings_home_dial_new_tags)
+                row(dialNewTagsTitle, "new", "releases", "tag", divided = false) {
+                    SettingsSubRow(
+                        title = dialNewTagsTitle,
+                        checked = homeDialNewReleaseTags,
+                        onCheckedChange = AppSettings::setHomeDialNewReleaseTags,
+                    )
+                }
+                if (hiddenFromDial.isNotEmpty()) {
+                    val restoreTilesTitle = stringResource(Res.string.settings_home_restore_tiles, hiddenFromDial.size)
+                    row(restoreTilesTitle, "restore", "removed", "hidden", "tiles") {
+                        SettingsRow(
+                            icon = Icons.Rounded.Restore,
+                            title = restoreTilesTitle,
+                            onClick = { hiddenFromDial.forEach { AppSettings.setHiddenFromDial(it, false) } },
+                        )
+                    }
+                }
             }
         }
 
-        if (refreshRates != null && show(SettingsCategory.PERFORMANCE)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.performance) else null) {
+        if (refreshRates != null) SearchableSettingsGroup(search, SettingsCategory.ADVANCED, header = stringResource(Res.string.performance)) {
             val highPerformanceModeTitle = stringResource(Res.string.high_performance_mode)
             row(highPerformanceModeTitle, "frame rate", "refresh rate", "hz", "battery", "smooth") {
                 SettingsRow(
@@ -1231,7 +1529,7 @@ fun SettingsScreen(
             }
         }
 
-        if (localMusicFolder != null && show(SettingsCategory.LOCAL_MUSIC)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.local_music) else null) {
+        if (localMusicFolder != null) SearchableSettingsGroup(search, SettingsCategory.STORAGE, header = stringResource(Res.string.local_music)) {
             val localMusicFolderTitle = stringResource(Res.string.local_music_folder)
             row(localMusicFolderTitle, "folder", "offline", "files") {
                 SettingsRow(
@@ -1279,9 +1577,9 @@ fun SettingsScreen(
         val cacheLimitMb = if (cacheUnlimited) CACHE_UNLIMITED_STOP_MB else (cacheLimitBytes / (1024 * 1024)).toInt()
         val unlimitedLabel = stringResource(Res.string.song_cache_unlimited)
         val cacheLimitLabel = if (cacheUnlimited) unlimitedLabel else formatCacheSize(cacheLimitMb)
-        if (host.hasSongCache && show(SettingsCategory.STORAGE)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.storage) else null) {
+        if (host.hasSongCache) SearchableSettingsGroup(search, SettingsCategory.STORAGE, header = stringResource(Res.string.storage)) {
             val showCacheFolderTitle = stringResource(Res.string.show_cache_folder)
-            row(showCacheFolderTitle, "cache", "cached songs", "library", "folder") {
+            if (host.hasCacheFolder) row(showCacheFolderTitle, "cache", "cached songs", "library", "folder") {
                 SettingsRow(
                     icon = Icons.Rounded.Cached,
                     title = showCacheFolderTitle,
@@ -1338,18 +1636,27 @@ fun SettingsScreen(
                     onClick = host::clearImageCache,
                 )
             }
+            val clearAllCacheTitle = stringResource(Res.string.clear_all_cache)
+            row(clearAllCacheTitle, "cache", "video", "audio", "storage", "free space") {
+                SettingsRow(
+                    icon = Icons.Rounded.DeleteSweep,
+                    title = clearAllCacheTitle,
+                    subtitle = stringResource(Res.string.clear_all_cache_subtitle),
+                    onClick = { confirmClearAllCache = true },
+                )
+            }
         }
 
         // Only in a build that carries the watch app — see app/build.gradle.kts.
-        if (onWearOs != null && show(SettingsCategory.CONNECTIONS)) {
-            SearchableSettingsGroup(search) {
+        if (onWearOs != null) {
+            SearchableSettingsGroup(search, SettingsCategory.ADVANCED) {
                 row(stringResource(Res.string.wear_os_section), "watch", "wear os", "galaxy watch", "pixel watch", "install") {
                     host.WearOsRow(onClick = onWearOs)
                 }
             }
         }
 
-        if (show(SettingsCategory.YOUR_DATA)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.your_data) else null) {
+        SearchableSettingsGroup(search, SettingsCategory.YOUR_DATA, header = stringResource(Res.string.your_data)) {
             if (onOpenReplay != null) {
                 val replayTitle = stringResource(Res.string.replay)
                 row(replayTitle, "stats", "history", "wrapped") {
@@ -1408,7 +1715,7 @@ fun SettingsScreen(
 
         // No footer: it only restated the stop-on-close row's own subtitle,
         // which sits four rows above it and says the same thing in fewer words.
-        if (show(SettingsCategory.MISCELLANEOUS)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.miscellaneous) else null) {
+        SearchableSettingsGroup(search, SettingsCategory.PLAYBACK, header = stringResource(Res.string.settings_queue_header)) {
             val playNextOnSwipeTitle = stringResource(Res.string.play_next_on_swipe)
             row(playNextOnSwipeTitle, "swipe", "queue") {
                 SettingsRow(
@@ -1430,6 +1737,25 @@ fun SettingsScreen(
                         )
                     },
                     onClick = { AppSettings.setSwipeToPlayNext(!swipeToPlayNext) },
+                )
+            }
+            val hideAiSongsTitle = stringResource(Res.string.hide_ai_songs)
+            row(hideAiSongsTitle, "ai", "generated", "slop", "filter") {
+                SettingsRow(
+                    icon = Icons.Rounded.SmartToy,
+                    title = hideAiSongsTitle,
+                    subtitle = stringResource(Res.string.hide_ai_songs_subtitle),
+                    trailing = {
+                        Switch(
+                            checked = hideAiSongs,
+                            onCheckedChange = AppSettings::setHideAiSongs,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedBorderColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    },
+                    onClick = { AppSettings.setHideAiSongs(!hideAiSongs) },
                 )
             }
             val dontRepeatSongsTitle = stringResource(Res.string.dont_repeat_songs)
@@ -1472,6 +1798,9 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+
+        SearchableSettingsGroup(search, SettingsCategory.PLAYER, header = stringResource(Res.string.settings_player_controls)) {
             val hideVolumeBarTitle = stringResource(Res.string.hide_volume_bar)
             row(hideVolumeBarTitle, "volume", "player") {
                 SettingsRow(
@@ -1550,7 +1879,7 @@ fun SettingsScreen(
             }
         }
 
-        if (onAppLanguage != null && show(SettingsCategory.LANGUAGE)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.language) else null) {
+        if (onAppLanguage != null) SearchableSettingsGroup(search, SettingsCategory.APPEARANCE, header = stringResource(Res.string.language)) {
             val appLanguageTitle = stringResource(Res.string.app_language)
             row(appLanguageTitle, "locale", "translate") {
                 SettingsRow(
@@ -1562,9 +1891,9 @@ fun SettingsScreen(
             }
         }
 
-        if (engineOptions && show(SettingsCategory.ADVANCED)) SearchableSettingsGroup(search, header = if (searching) stringResource(Res.string.advanced_options) else null) {
+        SearchableSettingsGroup(search, SettingsCategory.ADVANCED, header = stringResource(Res.string.advanced_options)) {
             val smartAlignmentTitle = stringResource(Res.string.smart_version_alignment)
-            row(smartAlignmentTitle, "alignment", "sync", "waveform", "video", "audio", "skit", "intro") {
+            row(smartAlignmentTitle, "alignment", "sync", "waveform", "video", "audio", "skit", "intro", available = engineOptions) {
                 SettingsRow(
                     icon = Icons.Rounded.GraphicEq,
                     title = smartAlignmentTitle,
@@ -1584,8 +1913,58 @@ fun SettingsScreen(
             }
         }
 
-        // Its own row at the foot of the main page, as it used to be: a choice made once, not an advanced option.
-        if (host.appIconRow != null && (searching || category == null)) SearchableSettingsGroup(search) {
+        SearchableSettingsGroup(search, SettingsCategory.PLAYER) {
+            val bestPartTitle = stringResource(Res.string.show_best_part)
+            row(bestPartTitle, "best part", "chorus", "skip", "replayed", "highlight") {
+                SettingsRow(
+                    icon = Icons.Rounded.MusicNote,
+                    title = bestPartTitle,
+                    subtitle = stringResource(Res.string.show_best_part_subtitle),
+                    trailing = {
+                        Switch(
+                            checked = bestPart,
+                            onCheckedChange = AppSettings::setShowBestPart,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedBorderColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    },
+                    onClick = { AppSettings.setShowBestPart(!bestPart) },
+                )
+            }
+        }
+
+        SearchableSettingsGroup(search, SettingsCategory.ADVANCED) {
+            val showNerdStatsTitle = stringResource(Res.string.show_nerd_stats)
+            row(showNerdStatsTitle, "debug", "bitrate", "codec") {
+                SettingsRow(
+                    icon = Icons.Rounded.BarChart,
+                    title = showNerdStatsTitle,
+                    subtitle = stringResource(Res.string.show_nerd_stats_subtitle),
+                    trailing = {
+                        Switch(
+                            checked = nerdStats,
+                            onCheckedChange = AppSettings::setShowNerdStats,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedBorderColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    },
+                    onClick = { AppSettings.setShowNerdStats(!nerdStats) },
+                )
+            }
+        }
+
+        SearchableSettingsGroup(search, SettingsCategory.PLAYER) {
+            host.lockScreenRow?.let { lockScreenRow ->
+                val lockScreenTitle = stringResource(Res.string.lock_screen_player)
+                row(lockScreenTitle, "lock screen", "lockscreen", "lyrics", "keyguard", "album art") { lockScreenRow() }
+            }
+        }
+
+        SearchableSettingsGroup(search, SettingsCategory.APPEARANCE) {
             host.appIconRow?.let { appIconRow ->
                 val appIconTitle = stringResource(Res.string.app_icon)
                 row(appIconTitle, "icon", "launcher", "logo") { appIconRow() }
@@ -1594,13 +1973,13 @@ fun SettingsScreen(
 
         // Read after every group above has had its turn at the query, which is
         // what makes this an accurate "nothing here" rather than a guess.
-        if (searching && !search.anyMatch) {
+        if (search.searching && !search.anyMatch) {
             MessageState(stringResource(Res.string.settings_search_empty, searchQuery))
         }
 
         // The version line is the page's colophon, not a setting: it belongs to
         // the whole list, so it goes when the list is narrowed to a few rows.
-        if (category == null && !searching) {
+        if (searchQuery.isBlank()) {
         Text(
             text = buildAnnotatedString {
                 append("laya $version  ")
@@ -1674,6 +2053,33 @@ fun SettingsScreen(
         }
     }
 
+    if (pickingIosPlaybackMode && onIosPlaybackModeChange != null) {
+        ModalBottomSheet(
+            onDismissRequest = { pickingIosPlaybackMode = false },
+            containerColor = MaterialTheme.colorScheme.background,
+        ) {
+            Column(Modifier.padding(bottom = 12.dp)) {
+                listOf(IosPlaybackMode.REGULAR_YOUTUBE, IosPlaybackMode.REGULAR_YOUTUBE_WITH_ADDONS, IosPlaybackMode.YOUTUBE_MUSIC)
+                    .forEach { mode ->
+                        val subtitle = when (mode) {
+                            IosPlaybackMode.REGULAR_YOUTUBE -> Res.string.regular_youtube_only_subtitle
+                            IosPlaybackMode.REGULAR_YOUTUBE_WITH_ADDONS -> Res.string.regular_youtube_with_addons_subtitle
+                            IosPlaybackMode.YOUTUBE_MUSIC -> null
+                        }
+                        SettingsRow(
+                            title = stringResource(mode.label),
+                            subtitle = subtitle?.let { stringResource(it) },
+                            trailing = { RadioButton(selected = iosPlaybackMode == mode, onClick = null) },
+                            onClick = {
+                                pickingIosPlaybackMode = false
+                                onIosPlaybackModeChange(mode)
+                            },
+                        )
+                    }
+            }
+        }
+    }
+
     if (pickingAutomixPerformance) {
         ModalBottomSheet(
             onDismissRequest = { pickingAutomixPerformance = false },
@@ -1705,6 +2111,27 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearSongCache = false }) {
+                    Text(stringResource(Res.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmClearAllCache) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAllCache = false },
+            title = { Text(stringResource(Res.string.clear_all_cache_title)) },
+            text = { Text(stringResource(Res.string.clear_all_cache_warning)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearAllCache = false
+                    host.clearAllCache()
+                }) {
+                    Text(stringResource(Res.string.clear))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAllCache = false }) {
                     Text(stringResource(Res.string.cancel))
                 }
             },
@@ -2189,11 +2616,17 @@ val TEXT_INSET = ROW_INSET + ICON_SIZE + ICON_GAP
  * every group has had its turn, which is why this is made fresh on each pass
  * rather than remembered.
  */
-private class SettingsSearch(query: String) {
+private class SettingsSearch(query: String, val page: SettingsCategory?) {
     // Trimmed, because a trailing space is a typo rather than a search for
     // something ending in one — and on a phone keyboard it is one keystroke
     // away from every word typed.
     private val needle = query.trim()
+
+    /** A search is typed: every group shows its matching rows, whatever page is open. */
+    val searching get() = needle.isNotEmpty()
+
+    /** Whether a group on [category] (null: the front page) is drawn now. */
+    fun shows(category: SettingsCategory?) = searching || category == page
 
     var anyMatch = false
         private set
@@ -2234,9 +2667,16 @@ private class SettingsGroupScope(
     ) {
         if (!available) return
         // The header counts for every row beneath it: searching "playback"
-        // should turn up the playback group entire, not nothing at all.
-        if (search.matches(header, *keywords)) entries += Entry(divided, content)
+        // should turn up the playback group entire, not nothing at all. A row
+        // drawn under its parent comes along with it: "artist signatures"
+        // finds the switch, and its server address and status belong to it.
+        val hit = search.matches(header, *keywords) || (!divided && parentShown)
+        if (divided) parentShown = hit
+        if (hit) entries += Entry(divided, content)
     }
+
+    /** Whether the last row with its own divider survived the search. */
+    private var parentShown = false
 }
 
 /**
@@ -2248,11 +2688,14 @@ private class SettingsGroupScope(
 @Composable
 private fun SearchableSettingsGroup(
     search: SettingsSearch,
+    /** The page the group lives on; null keeps it on the front page. */
+    category: SettingsCategory?,
     header: String? = null,
     footer: String? = null,
     topSpacing: Dp = 26.dp,
     content: @Composable SettingsGroupScope.() -> Unit,
 ) {
+    if (!search.shows(category)) return
     val scope = SettingsGroupScope(search, header)
     scope.content()
     if (scope.entries.isEmpty()) return
@@ -2304,9 +2747,7 @@ fun SettingsGroup(
             .clip(GroupShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-            content()
-        }
+        content()
     }
     if (footer != null) {
         Text(
@@ -2659,3 +3100,34 @@ fun SegmentedControl(
 
 /** The signature server's "Online" line. */
 private val SERVER_ONLINE_GREEN = Color(0xFF34C759)
+
+/** The pages settings are grouped into, as Melo groups its own. */
+enum class SettingsCategory(val title: StringResource, val subtitle: StringResource, val icon: ImageVector) {
+    SOURCES(Res.string.settings_category_sources, Res.string.settings_category_sources_subtitle, Icons.Rounded.Extension),
+    PLAYBACK(Res.string.playback, Res.string.settings_category_playback_subtitle, Icons.Rounded.MusicNote),
+    PLAYER(Res.string.settings_category_player, Res.string.settings_category_player_subtitle, Icons.Rounded.SmartDisplay),
+    HOME(Res.string.settings_home, Res.string.settings_category_home_subtitle, Icons.Rounded.GridView),
+    APPEARANCE(Res.string.settings_category_theme_app, Res.string.settings_category_appearance_subtitle, Icons.Rounded.Brightness4),
+    STORAGE(Res.string.settings_category_storage_title, Res.string.settings_category_storage_subtitle, Icons.Rounded.Storage),
+    YOUR_DATA(Res.string.your_data, Res.string.settings_category_data_subtitle, Icons.Rounded.FileUpload),
+    ADVANCED(Res.string.advanced_options, Res.string.settings_category_advanced_subtitle, Icons.Rounded.BarChart),
+}
+
+private val SETTINGS_SECTIONS: List<Pair<StringResource, List<SettingsCategory>>> = listOf(
+    Res.string.settings_section_listening to listOf(SettingsCategory.SOURCES, SettingsCategory.PLAYBACK),
+    Res.string.settings_section_look to listOf(SettingsCategory.PLAYER, SettingsCategory.HOME, SettingsCategory.APPEARANCE),
+    Res.string.settings_section_keep to listOf(SettingsCategory.STORAGE, SettingsCategory.YOUR_DATA),
+    Res.string.settings_section_about to listOf(SettingsCategory.ADVANCED),
+)
+
+/** Which settings category is open (by name), or null for the front page. */
+object SettingsPages {
+    val open = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /** Back from a category to the front page; false when the front page is already showing. */
+    fun closePage(): Boolean {
+        if (open.value == null) return false
+        open.value = null
+        return true
+    }
+}

@@ -226,6 +226,7 @@ private fun captureFrom(
         onCaptured(
             CapturedSession(
                 cookie = cookies,
+                youTubeCookie = CookieManager.getInstance().getCookie("https://www.youtube.com"),
                 // A delegated identity is the most specific answer the live
                 // page can give. Otherwise normalise its DATASYNC_ID.
                 dataSyncId = pageId ?: normalizeDataSyncId(config.string("dataSyncId")),

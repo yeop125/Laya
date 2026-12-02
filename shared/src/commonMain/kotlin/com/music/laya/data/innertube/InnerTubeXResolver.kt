@@ -230,18 +230,30 @@ object InnerTubeXResolver {
         skipClients: Set<String> = emptySet(),
         requireM4a: Boolean = false,
         uploaded: Boolean = false,
+        /**
+         * The signed-in account has YouTube Premium (#22). For an Opus ask it sends InnerTubeX down the signed-in
+         * clients first, the route age-restricted tracks take, instead of the anonymous direct ask: only a
+         * signed-in client is offered Premium's ~256kbps Opus (itag 774), the anonymous one tops out at 251. The
+         * ask is then [AudioQuality.HIGH], since AUTO would settle for 251. Signed out, InnerTubeX ignores it.
+         * As BitChord's (25841a57).
+         */
+        premium: Boolean = false,
     ): Extracted? {
         innerTube.cookie = Innertube.cookie
         innerTube.visitorData = Innertube.ensureVisitorData()
         innerTube.locale = YouTubeLocale(gl = Innertube.currentRegion, hl = Innertube.currentLanguage)
+        // Premium's rung is ~256kbps; a ceiling under that couldn't keep it. iOS asks for M4A, so never.
+        val premiumOpus = premium && !requireM4a && maxKbps >= PREMIUM_OPUS_KBPS
         val stream = extractor.extract(
             videoId = videoId,
             hints = ContentHints(isUploaded = true.takeIf { uploaded })
+                .withPremium(premiumOpus)
                 .withStreamCapabilities(allowHls = false, allowSabr = false, allowBoundedRange = true),
             excludedClients = excludedFor(videoId) + skipClients,
             audioQuality = when {
                 requireM4a -> AudioQuality.MP4
                 maxKbps <= LOW_KBPS -> AudioQuality.LOW
+                premiumOpus -> AudioQuality.HIGH
                 else -> AudioQuality.AUTO
             },
             clientPlaybackNonce = generateClientPlaybackNonce(),
@@ -352,6 +364,29 @@ object InnerTubeXResolver {
         return root["streamingData"]?.jsonObject?.get("hlsManifestUrl")?.jsonPrimitive?.content
     }
 
+    /** YouTube's answer to whether [videoId] plays: its status and, when refused, its own reason. */
+    class Playability(val status: String, val reason: String?) {
+        val refused: Boolean get() = status != "OK"
+    }
+
+    /**
+     * Asks YouTube once whether [videoId] plays, for a track every stream path already failed on (#45). Its own
+     * words say why, which the client walk does not: "Music Premium members only" for a kids' label's songs, where
+     * the walk only logged that each client had a failure. Null when the request itself fails.
+     */
+    suspend fun playability(videoId: String): Playability? = runCatching {
+        warmup?.join()
+        innerTube.cookie = Innertube.cookie
+        innerTube.visitorData = Innertube.ensureVisitorData()
+        innerTube.locale = YouTubeLocale(gl = Innertube.currentRegion, hl = Innertube.currentLanguage)
+        val root = Json.parseToJsonElement(innerTube.player(YouTubeClient.VISIONOS_0_1, videoId).bodyAsText()).jsonObject
+        val status = root["playabilityStatus"]?.jsonObject ?: return@runCatching null
+        Playability(
+            status = status["status"]?.jsonPrimitive?.content ?: return@runCatching null,
+            reason = status["reason"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+        )
+    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+
     /** Headers the media fetch for [url] must carry, when InnerTubeX minted it. */
     fun headersFor(url: String): Map<String, String>? = minted[url]?.headers
 
@@ -390,6 +425,9 @@ object InnerTubeXResolver {
     private const val PLAYER_CONFIG_URL =
         "https://raw.githubusercontent.com/ZemerTeam/zemer-cipher/master/library/src/main/assets/player_configs.json"
     private const val LOW_KBPS = 64
+
+    /** Itag 774, Premium's Opus rung. */
+    private const val PREMIUM_OPUS_KBPS = 256
     private const val EXCLUDE_MS = 10 * 60 * 1000L
     private const val MAX_REMEMBERED = 64
     /** Off the cold-start path; the first tap on a track is rarely sooner. */

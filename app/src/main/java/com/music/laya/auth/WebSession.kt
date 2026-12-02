@@ -43,6 +43,7 @@ data class CapturedSession(
     val clientVersion: String?,
     /** Whether the page reported itself signed in at all. */
     val loggedIn: Boolean,
+    val youTubeCookie: String? = null,
 )
 
 /**

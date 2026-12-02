@@ -55,6 +55,7 @@ fun SearchField(
     modifier: Modifier = Modifier,
     /** Drawn at the very end, after the clear button — the voice search mic. */
     trailing: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -87,7 +88,7 @@ fun SearchField(
             modifier = Modifier
                 .size(32.dp)
                 .clip(CircleShape)
-                .clickable(enabled = query.isNotBlank(), onClick = submit)
+                .clickable(enabled = enabled && query.isNotBlank(), onClick = submit)
                 .padding(6.dp),
         )
         Spacer(Modifier.width(4.dp))
@@ -106,6 +107,7 @@ fun SearchField(
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
+                enabled = enabled,
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onBackground,
@@ -125,7 +127,7 @@ fun SearchField(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .clickable {
+                    .clickable(enabled = enabled) {
                         onQueryChange("")
                         // Clearing is an edit, not a dismissal: leave the user
                         // ready to immediately type their next search.

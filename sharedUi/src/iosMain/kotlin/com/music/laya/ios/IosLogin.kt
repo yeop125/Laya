@@ -174,5 +174,6 @@ private suspend fun capture(view: WKWebView): WebSession? {
         authUser = config.string("authUser"),
         visitorData = config.string("visitorData"),
         clientVersion = config.string("clientVersion"),
+        youTubeCookie = IosAuth.cookieHeader("www.youtube.com"),
     )
 }

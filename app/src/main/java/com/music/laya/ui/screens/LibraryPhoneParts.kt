@@ -37,7 +37,7 @@ import com.music.laya.ui.replay.ReplayStoryPage
  * libraries it can reach.
  */
 @Composable
-fun libraryLinks(): List<LibraryLink> {
+fun libraryLinks(directYouTube: Boolean? = null): List<LibraryLink> {
     val webdavConfigured by AppSettings.webdavUrl.collectAsStateWithLifecycle()
     val smbHost by AppSettings.smbHost.collectAsStateWithLifecycle()
     val smbShare by AppSettings.smbShare.collectAsStateWithLifecycle()
@@ -53,7 +53,12 @@ fun libraryLinks(): List<LibraryLink> {
         ),
         icon = icon,
     )
+    val direct by com.music.laya.data.settings.IosCustomization.playbackMode.collectAsStateWithLifecycle()
     return listOfNotNull(
+        link(com.music.laya.ui.androidText("YouTube 재생목록", "YouTube playlists"), com.music.laya.ui.androidText("일반 YouTube에서 직접 불러오기", "Load directly from YouTube"),
+            com.music.laya.data.innertube.RegularYouTube.LIBRARY_PLAYLISTS).takeIf { directYouTube ?: direct.usesRegularYouTube },
+        link(com.music.laya.ui.androidText("YouTube에서 좋아요 표시한 음악", "Music liked on YouTube"), com.music.laya.ui.androidText("일반 YouTube에서 직접 불러오기", "Load directly from YouTube"),
+            com.music.laya.data.innertube.RegularYouTube.LIKED_MUSIC).takeIf { directYouTube ?: direct.usesRegularYouTube },
         link(
             stringResource(R.string.downloads),
             stringResource(R.string.downloaded_songs),

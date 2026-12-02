@@ -352,6 +352,21 @@ object ListeningStats {
         }
     }
 
+    /** Recent tracks recorded on this device, for Home when the online history is unavailable. */
+    suspend fun recentTracks(limit: Int): List<TrackEntry> = withContext(ioDispatcher) {
+        if (!ready || limit <= 0) return@withContext emptyList()
+        flushAndAwait()
+        val tracks = linkedMapOf<String, TrackEntry>()
+        for (month in months().asReversed()) {
+            val bucket = read(month.toString()) ?: continue
+            bucket.tracks.filter { it.plays > 0 }.sortedByDescending { it.last }.forEach { entry ->
+                tracks.getOrPut(entry.id) { entry }
+            }
+            if (tracks.size >= limit) break
+        }
+        tracks.values.take(limit)
+    }
+
     /** Every month with a file, oldest first. */
     fun months(): List<CivilMonth> {
         if (!ready) return emptyList()

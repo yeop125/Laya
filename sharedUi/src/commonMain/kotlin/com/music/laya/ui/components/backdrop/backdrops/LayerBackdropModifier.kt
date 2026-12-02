@@ -33,7 +33,7 @@ private class LayerBackdropElement(
 
     override fun update(node: LayerBackdropNode) {
         if (node.backdrop != backdrop) {
-            node.backdrop.layerCoordinates = null
+            node.releaseCoordinates()
             node.backdrop = backdrop
         }
         node.invalidateDraw()
@@ -87,13 +87,22 @@ private class LayerBackdropNode(
         drawLayer(backdrop.graphicsLayer)
     }
 
+    private var ownCoordinates: LayoutCoordinates? = null
+
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (coordinates.isAttached) {
+            ownCoordinates = coordinates
             backdrop.layerCoordinates = coordinates
         }
     }
 
+    /** Clears the backdrop's position only if it is still this node's, not one a newer node already set. */
+    fun releaseCoordinates() {
+        if (backdrop.layerCoordinates === ownCoordinates) backdrop.layerCoordinates = null
+        ownCoordinates = null
+    }
+
     override fun onDetach() {
-        backdrop.layerCoordinates = null
+        releaseCoordinates()
     }
 }

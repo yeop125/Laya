@@ -26,6 +26,7 @@ import com.music.laya.data.lyrics.LyricLine
 import com.music.laya.data.lyrics.LyricsTranslation
 import com.music.laya.data.model.Song
 import com.music.laya.data.settings.AppSettings
+import com.music.laya.data.settings.LyricsDisplayMode
 import com.music.laya.data.settings.LastPlayerScreen
 import com.music.laya.playback.AudioOutputStatus
 import com.music.laya.playback.AudioRouting
@@ -78,6 +79,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val reduceDynamicBlur get() = AppSettings.reduceDynamicBlur
         override val reverbEnabled get() = AppSettings.reverbEnabled
         override val showNerdStats get() = AppSettings.showNerdStats
+        override val showBestPart get() = AppSettings.showBestPart
         override val smartAnalysis get() = AppSettings.smartAnalysis
         override val smartFadeEnabled get() = AppSettings.smartFadeEnabled
         override val smartMixInProgress get() = AppSettings.smartMixInProgress
@@ -86,8 +88,10 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val spotifyCanvasAutoHide get() = AppSettings.spotifyCanvasAutoHide
         override val syncedLyrics get() = AppSettings.syncedLyrics
         override val translationLanguage get() = AppSettings.translationLanguage
+        override val retainedLyricsMode get() = AppSettings.retainedLyricsMode
         override val versionAlignmentInProgress get() = AppSettings.versionAlignmentInProgress
 
+        override fun retainLyricsMode(mode: LyricsDisplayMode) = AppSettings.retainLyricsMode(mode)
         override fun setLastPlayerScreen(value: LastPlayerScreen) = AppSettings.setLastPlayerScreen(value)
         override fun setLyricsOffsetMs(value: Int) = AppSettings.setLyricsOffsetMs(value)
         override fun setReverbEnabled(value: Boolean) = AppSettings.setReverbEnabled(value)
@@ -118,7 +122,9 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     }
 
     override val supportsExpandedPlayerLayout: Boolean get() = true
-    override val portraitBottomPadding get() = 4.dp
+    override val expandedPlayerByAspect: Boolean get() = true
+    override val portraitBottomPadding get() = 0.dp
+    override val portraitArtworkTopReserve get() = 26.dp
     override val outputCaptionGap get() = 0.dp
     override val prominentOutputCaption get() = true
     override val outputCaptionAlignment get() = androidx.compose.ui.Alignment.Center

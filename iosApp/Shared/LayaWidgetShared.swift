@@ -141,6 +141,18 @@ struct LayaRecognizeIntent: AppIntent {
 struct LayaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
+            intent: LayaPlayIntent(),
+            phrases: ["Play music in \(.applicationName)", "Play \(.applicationName)", "Resume \(.applicationName)"],
+            shortTitle: LocalizedStringResource("INTENT_PLAY", defaultValue: "Play"),
+            systemImageName: "play.fill"
+        )
+        AppShortcut(
+            intent: LayaPlaySearchIntent(),
+            phrases: ["Play something in \(.applicationName)", "Search \(.applicationName)"],
+            shortTitle: LocalizedStringResource("INTENT_SEARCH_PLAY", defaultValue: "Search and play"),
+            systemImageName: "magnifyingglass"
+        )
+        AppShortcut(
             intent: LayaRecognizeIntent(),
             phrases: ["Recognize music with \(.applicationName)", "What's this song in \(.applicationName)"]
         )
@@ -184,3 +196,4 @@ struct LayaCancelRecognitionIntent: LiveActivityIntent {
         return .result()
     }
 }
+

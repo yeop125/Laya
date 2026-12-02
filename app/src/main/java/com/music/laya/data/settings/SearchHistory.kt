@@ -29,7 +29,7 @@ object SearchHistory {
     private lateinit var prefs: SharedPreferences
     private val json = Json
     private val serializer = ListSerializer(SearchHistoryEntity.serializer())
-    private val addonSerializer = ListSerializer(String.serializer())
+    private val querySerializer = ListSerializer(String.serializer())
 
     private val _recent = MutableStateFlow<List<SearchHistoryEntity>>(emptyList())
 
@@ -45,19 +45,24 @@ object SearchHistory {
      */
     val addonRecent: StateFlow<List<String>> = _addonRecent.asStateFlow()
 
-    fun recordAddonQuery(query: String) {
-        val text = query.trim()
-        if (text.isEmpty()) return
-        saveAddon((listOf(text) + _addonRecent.value.filterNot { it.equals(text, ignoreCase = true) }).take(MAX_ENTRIES))
+    private val _youtubeRecent = MutableStateFlow<List<String>>(emptyList())
+    val youtubeRecent = _youtubeRecent.asStateFlow()
+
+    fun recordYouTube(query: String) = recordQuery(KEY_YOUTUBE_HISTORY, _youtubeRecent, query)
+    fun removeYouTube(query: String) = saveQueries(KEY_YOUTUBE_HISTORY, _youtubeRecent, _youtubeRecent.value - query)
+    fun clearYouTube() = saveQueries(KEY_YOUTUBE_HISTORY, _youtubeRecent, emptyList())
+    fun recordAddonQuery(query: String) = recordQuery(KEY_ADDON_HISTORY, _addonRecent, query)
+    fun removeAddonQuery(query: String) = saveQueries(KEY_ADDON_HISTORY, _addonRecent, _addonRecent.value - query)
+    fun clearAddonQueries() = saveQueries(KEY_ADDON_HISTORY, _addonRecent, emptyList())
+
+    private fun recordQuery(key: String, history: MutableStateFlow<List<String>>, query: String) {
+        val term = query.trim().takeIf(String::isNotEmpty) ?: return
+        saveQueries(key, history, (listOf(term) + history.value.filterNot { it.equals(term, ignoreCase = true) }).take(MAX_ENTRIES))
     }
 
-    fun removeAddonQuery(query: String) = saveAddon(_addonRecent.value.filterNot { it == query })
-
-    fun clearAddonQueries() = saveAddon(emptyList())
-
-    private fun saveAddon(value: List<String>) {
-        _addonRecent.value = value
-        prefs.edit().putString(KEY_ADDON_HISTORY, json.encodeToString(addonSerializer, value)).apply()
+    private fun saveQueries(key: String, history: MutableStateFlow<List<String>>, entries: List<String>) {
+        history.value = entries
+        prefs.edit().putString(key, json.encodeToString(querySerializer, entries)).apply()
     }
 
     fun init(context: Context) {
@@ -77,10 +82,13 @@ object SearchHistory {
         _recent.value = runCatching {
             json.decodeFromString(serializer, prefs.getString(KEY_HISTORY, null) ?: "[]")
         }.getOrDefault(emptyList())
-        _addonRecent.value = runCatching {
-            json.decodeFromString(addonSerializer, prefs.getString(KEY_ADDON_HISTORY, null) ?: "[]")
-        }.getOrDefault(emptyList())
+        _youtubeRecent.value = loadQueries(KEY_YOUTUBE_HISTORY)
+        _addonRecent.value = loadQueries(KEY_ADDON_HISTORY)
     }
+
+    private fun loadQueries(key: String): List<String> = runCatching {
+        json.decodeFromString(querySerializer, prefs.getString(key, null) ?: "[]")
+    }.getOrDefault(emptyList())
 
     /**
      * Records [entity], or moves it back to the top if it's already there.
@@ -103,5 +111,6 @@ object SearchHistory {
     }
 
     private const val KEY_HISTORY = "search_history"
+    private const val KEY_YOUTUBE_HISTORY = "regular_youtube_search_history"
     private const val KEY_ADDON_HISTORY = "addon_search_history"
 }

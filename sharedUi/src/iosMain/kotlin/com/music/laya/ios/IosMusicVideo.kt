@@ -1,6 +1,7 @@
 package com.music.laya.ios
 
 import com.music.laya.data.settings.AppSettings
+import com.music.laya.data.settings.IosCustomization
 import com.music.laya.data.settings.VideoCropSettler
 import com.music.laya.data.settings.VideoCrop
 import com.music.laya.data.settings.BlackBars
@@ -57,6 +58,7 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import platform.AVFoundation.allowsExternalPlayback
 import platform.AVFoundation.AVLayerVideoGravityResizeAspect
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
@@ -175,6 +177,7 @@ internal object IosMusicVideo {
     private val manifests = mutableMapOf<String, Pair<Long, String>>()
 
     suspend fun manifest(videoId: String): String? {
+        if (IosCustomization.playbackMode.value.usesRegularYouTube) return null
         manifests[videoId]?.takeIf { currentTimeMillis() - it.first < MANIFEST_TTL_MS }?.let { return it.second }
         val url = try {
             InnerTubeXResolver.videoHlsManifest(videoId)
@@ -259,6 +262,7 @@ internal object IosMusicVideo {
 
     /** [want]'s picture, loaded unless it is the one in hand — and the one the floating window plays. */
     private fun load(want: String) {
+        if (IosCustomization.playbackMode.value.usesRegularYouTube) return
         if (want == pictureId) return applyCap()
         // Another video while the window floats — the next track, the previous one, a video
         // ending into the next: under "Prefer music-only" it starts as music, as on Android, so
@@ -674,6 +678,8 @@ private class HlsPicture(url: String) {
     var player: AVPlayer? = AVPlayer().apply {
         muted = true
         preventsDisplaySleepDuringVideoPlayback = true
+        // The picture only; the sound is the audio deck's. An AirPlay video receiver would take the picture alone (#26).
+        allowsExternalPlayback = false
         // Background playback left at Automatic: paused behind the app, except in picture in picture.
         replaceCurrentItemWithPlayerItem(AVPlayerItem.playerItemWithURL(NSURL.URLWithString(url)!!))
     }

@@ -3,6 +3,7 @@ package com.music.laya.ui.navigation
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
 import com.music.laya.data.model.HomeShelf
+import com.music.laya.data.model.DetailPage
 
 /**
  * A page pushed over the tabs: Settings and every page under it, and the
@@ -26,6 +27,7 @@ sealed interface AppRoute {
     data object Replay : AppRoute
     data object History : AppRoute
     data object Discord : AppRoute
+    data object YouTubePlaylists : AppRoute
     data object Spotify : AppRoute
     data object Recognize : AppRoute
 
@@ -73,6 +75,15 @@ class AppNavigator(
 
     /** Every route on the stack, bottom first. */
     val entries: List<RouteEntry> get() = stack
+
+    /** The actual visual order, including routes opened between two release pages. */
+    fun destinations(tab: Int, details: List<DetailPage>): List<AppDestination> = buildList {
+        add(AppDestination.Tab(tab))
+        for (depth in 0..details.size) {
+            stack.filter { it.detailDepth == depth }.forEach { add(AppDestination.Route(it)) }
+            details.getOrNull(depth)?.let { add(AppDestination.Release(it.browseId, it, depth)) }
+        }
+    }
 
     /** The route on screen, or null when a release page or the tab itself is. */
     fun visibleEntry(depth: Int = detailDepth()): RouteEntry? =
@@ -151,8 +162,8 @@ sealed interface AppDestination {
         override val key: String get() = "route:${entry.id}"
     }
 
-    /** Keyed by browse id alone, as the page's hoisted list state is. */
-    data class Release(val browseId: String) : AppDestination {
-        override val key: String get() = browseId
+    /** Depth keeps repeated visits to the same release independent. */
+    data class Release(val browseId: String, val snapshot: DetailPage? = null, val depth: Int = 0) : AppDestination {
+        override val key: String get() = "release:$depth:$browseId"
     }
 }

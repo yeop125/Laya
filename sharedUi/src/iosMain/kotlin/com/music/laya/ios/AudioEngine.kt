@@ -62,6 +62,10 @@ interface AudioEngine {
 
     /** Shareable diagnostics for the associated stream, including network observations where available. */
     fun playbackDiagnostics(streamUrl: String?): List<String>
+    /** The Song cache limit (AppSettings.audioCacheLimitBytes); the folder is trimmed to it at once. */
+    fun setCacheLimit(bytes: Long)
+    /** Every cached stream and assembled track nothing is playing. */
+    fun clearCache()
 }
 
 interface AudioEngineListener {

@@ -102,9 +102,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Null without a keystore, like the phone: an unsigned APK rather
-            // than a build failure.
-            signingConfig = signingConfigs.findByName("release")
+            // Without a release keystore, the debug key. Unlike the phone, this
+            // APK is never signed after the build: it travels inside the phone
+            // app as an asset, and a watch refuses an unsigned one
+            // (INSTALL_PARSE_FAILED_NO_CERTIFICATES, #30). Public phone builds
+            // without the keystore are signed with this same debug key, so the
+            // pair still matches for the Data Layer.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

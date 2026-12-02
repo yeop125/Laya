@@ -162,6 +162,11 @@ fun SearchScreen(
      * about the results, and the switcher would just push them down.
      */
     sourceSwitcher: (@Composable () -> Unit)? = null,
+    showSourceSwitcherWhileSearching: Boolean = false,
+    showFilters: Boolean = true,
+    emptyPrompt: String? = null,
+    noResultsMessage: String? = null,
+    recentQueries: List<String> = emptyList(),
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -232,7 +237,7 @@ fun SearchScreen(
             }
             if (sourceSwitcher != null) {
                 AnimatedVisibility(
-                    visible = query.isEmpty(),
+                    visible = query.isEmpty() || showSourceSwitcherWhileSearching,
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically(),
                 ) {
@@ -245,7 +250,7 @@ fun SearchScreen(
             // they stay up for an empty or failed search too, or picking a filter
             // that finds nothing would take away the control needed to leave it.
             // They are YouTube's categories, so the Library source has none.
-            if (results != null && !suggesting && !searchingLibrary && !searchingAddons) {
+            if (showFilters && results != null && !suggesting && !searchingLibrary && !searchingAddons) {
                 SearchFilterTabs(filter = filter, onFilterChange = onFilterChange)
             }
         }
@@ -294,8 +299,10 @@ fun SearchScreen(
                         )
                     }
                 }
+                results == null && recentQueries.isNotEmpty() ->
+                    recentSearchQueries(recentQueries, onSuggestionClick, onHistoryRemove, onHistoryClear)
                 results == null -> if (history.isEmpty()) {
-                    item { MessageState(stringResource(Res.string.search_empty)) }
+                    item { MessageState(emptyPrompt ?: stringResource(Res.string.search_empty)) }
                 } else {
                     recentSearches(
                         history = history,
@@ -310,6 +317,8 @@ fun SearchScreen(
                 }
                 results is UiState.Loading -> songListSkeleton(circular = filter == SearchFilter.ARTISTS)
                 results is UiState.Error -> item { MessageState(results.message) }
+                results is UiState.Success && results.data.isEmpty() && noResultsMessage != null ->
+                    item { MessageState(noResultsMessage) }
                 results is UiState.Success -> {
                     val tracks = results.data
                         .mapNotNull { row -> when (row) {
@@ -437,7 +446,7 @@ private fun LazyListScope.librarySearchResults(
 ) {
     when (results) {
         null -> if (addons && query.isEmpty() && addonHistory.isNotEmpty()) {
-            recentAddonSearches(addonHistory, onAddonHistoryClick, onAddonHistoryRemove, onAddonHistoryClear)
+            recentSearchQueries(addonHistory, onAddonHistoryClick, onAddonHistoryRemove, onAddonHistoryClear)
         } else item(key = "library:empty") {
             MessageState(
                 stringResource(if (addons) Res.string.search_addons_empty else Res.string.search_library_empty),
@@ -495,13 +504,12 @@ private fun TopResultCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
             .padding(start = PAGE_GUTTER, end = PAGE_GUTTER, top = 18.dp, bottom = 8.dp)
             .longPressMenuClickable(onClick = onPlay, onLongClick = onLongPress)
             .contextClick(onLongPress),
     ) {
         Text(
-            text = "Top result",
+            text = stringResource(Res.string.top_result),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -820,14 +828,14 @@ private fun LazyListScope.recentSearches(
     }
 }
 
-/** The Addons tab's recents: just the words that were searched, no song behind them. */
-private fun LazyListScope.recentAddonSearches(
+/** Recent search terms that run a new search when selected. */
+private fun LazyListScope.recentSearchQueries(
     history: List<String>,
     onClick: (String) -> Unit,
     onRemove: (String) -> Unit,
     onClear: () -> Unit,
 ) {
-    item(key = "addon-recent:header") {
+    item(key = "query-history:header") {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -851,7 +859,7 @@ private fun LazyListScope.recentAddonSearches(
             )
         }
     }
-    items(history, key = { "addon-recent:$it" }) { term ->
+    items(history, key = { "query-history:$it" }) { term ->
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -915,7 +923,6 @@ private fun RecentSearchEntityRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.background)
                 .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress)
                 .contextClick(onLongPress)
                 .padding(start = PAGE_GUTTER, end = 8.dp, top = 6.dp, bottom = 6.dp),

@@ -42,7 +42,7 @@ static dispatch_queue_t gQueue;
 
 static atomic_uint gConfigsProxied, gSessionsProxied, gBackgroundConfigs, gSharedReplaced;
 static atomic_uint gProxyFailures, gBlockedRequests, gHTTP3Cleared, gDataURLFetches;
-static atomic_uint gRebinds;
+static atomic_uint gRebinds, gSessionsDirect;
 static atomic_uint gBrowserConfigsProxied, gBrowserConfigFailures;
 static BOOL gFFmpegProxy;
 static NSString *gFFmpegMode = @"not set";
@@ -52,6 +52,10 @@ static NSString *gKind = @"";
 static char gProxyHost[256], gProxyPort[8];
 static char *gProxyUser, *gProxyPass; // strdup'ed, NULL when no authentication
 static BOOL gBlockAll;                // enabled but unusable configuration: block, never direct
+// "Lists only": only URLSession configurations Laya marked as catalog traffic
+// (YouTube Music home, library, playlists, search) use the proxy. Playback
+// addresses and the audio itself go direct, so they stay on one IP.
+static BOOL gCatalogOnly;
 
 YTMUWGState YTMUWGCurrentState(void) { return (YTMUWGState)atomic_load(&gState); }
 BOOL YTMUWGActiveThisLaunch(void) { return gActive; }
@@ -104,6 +108,33 @@ BOOL YTMUWGSettingForceNativeStack(void) {
     return [SettingsDict()[@"forceNativeStack"] boolValue];
 }
 void YTMUWGSetSettingForceNativeStack(BOOL enabled) { SetSetting(@"forceNativeStack", @(enabled)); }
+
+BOOL YTMUWGSettingCatalogOnly(void) {
+#ifdef YTMUWG_TESTING
+    if (TestEnv(@"YTMUWG_TEST_CATALOG_ONLY")) return [TestEnv(@"YTMUWG_TEST_CATALOG_ONLY") boolValue];
+#endif
+    return [SettingsDict()[@"catalogOnly"] boolValue];
+}
+void YTMUWGSetSettingCatalogOnly(BOOL enabled) { SetSetting(@"catalogOnly", @(enabled)); }
+void YTMUWGSetCatalogProxyMode(BOOL enabled, BOOL catalogOnly) {
+    NSMutableDictionary *settings = [SettingsDict() mutableCopy];
+    if (YTMUWGSettingEnabled() != enabled) settings[@"enabled"] = @(enabled);
+    if (YTMUWGSettingCatalogOnly() != catalogOnly) settings[@"catalogOnly"] = @(catalogOnly);
+    if ([settings isEqualToDictionary:SettingsDict()]) return;
+    // The flags themselves show a routing change. Keep the connection revision so toggling
+    // back to the launch configuration does not leave a spurious restart requirement.
+    [[NSUserDefaults standardUserDefaults] setObject:settings forKey:kDefaultsKey];
+}
+BOOL YTMUWGCatalogOnlyThisLaunch(void) { return gActive && gCatalogOnly; }
+
+// The marker is an associated object keyed by this selector, so the Kotlin side
+// can set it with sel_registerName("layaCatalogRoute") and no shared symbol.
+void YTMUWGMarkCatalogConfiguration(NSURLSessionConfiguration *config) {
+    if (config) objc_setAssociatedObject(config, sel_registerName("layaCatalogRoute"), @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+BOOL YTMUWGIsCatalogConfiguration(NSURLSessionConfiguration *config) {
+    return config && [objc_getAssociatedObject(config, sel_registerName("layaCatalogRoute")) boolValue];
+}
 
 NSString *YTMUWGSettingKind(void) {
 #ifdef YTMUWG_TESTING
@@ -261,6 +292,8 @@ BOOL YTMUWGConfigureBrowserDataStore(id dataStore) {
         atomic_fetch_add(&gBrowserConfigFailures, 1);
         return NO;
     }
+    // Lists only: Google sign-in works from any region, so it stays direct.
+    if (gCatalogOnly) return YES;
     @try {
         if (!YTMUWGIsSupportedOS() || ![dataStore respondsToSelector:sSetProxyConfigurations] ||
             ![dataStore respondsToSelector:sProxyConfigurations]) {
@@ -314,33 +347,39 @@ static id (*origDataURLOptions)(id, SEL, id, NSUInteger, NSError **);
 
 static id HookDefault(id self, SEL _cmd) {
     NSURLSessionConfiguration *c = origDefault(self, _cmd);
-    ApplyProxy(c);
+    if (!gCatalogOnly) ApplyProxy(c);
     return c;
 }
 static id HookEphemeral(id self, SEL _cmd) {
     NSURLSessionConfiguration *c = origEphemeral(self, _cmd);
-    ApplyProxy(c);
+    if (!gCatalogOnly) ApplyProxy(c);
     return c;
 }
 static id HookBackground(id self, SEL _cmd, id identifier) {
     NSURLSessionConfiguration *c = origBackground(self, _cmd, identifier);
     atomic_fetch_add(&gBackgroundConfigs, 1);
-    ApplyProxy(c);
+    if (!gCatalogOnly) ApplyProxy(c);
     return c;
 }
 // The session constructors re-apply the proxy to a copy, so later changes to a
-// configuration object by the app cannot remove it.
-static id HookSession(id self, SEL _cmd, NSURLSessionConfiguration *config) {
+// configuration object by the app cannot remove it. In lists-only mode the
+// marker is read from the caller's object (a copy does not carry it) and
+// everything unmarked is left direct.
+static NSURLSessionConfiguration *SessionCopy(NSURLSessionConfiguration *config) {
     NSURLSessionConfiguration *copy = [config copy];
-    ApplyProxy(copy);
-    atomic_fetch_add(&gSessionsProxied, 1);
-    return origSession(self, _cmd, copy);
+    if (!gCatalogOnly || YTMUWGIsCatalogConfiguration(config)) {
+        ApplyProxy(copy);
+        atomic_fetch_add(&gSessionsProxied, 1);
+    } else {
+        atomic_fetch_add(&gSessionsDirect, 1);
+    }
+    return copy;
+}
+static id HookSession(id self, SEL _cmd, NSURLSessionConfiguration *config) {
+    return origSession(self, _cmd, SessionCopy(config));
 }
 static id HookSessionDelegate(id self, SEL _cmd, NSURLSessionConfiguration *config, id delegate, id queue) {
-    NSURLSessionConfiguration *copy = [config copy];
-    ApplyProxy(copy);
-    atomic_fetch_add(&gSessionsProxied, 1);
-    return origSessionDelegate(self, _cmd, copy, delegate, queue);
+    return origSessionDelegate(self, _cmd, SessionCopy(config), delegate, queue);
 }
 static id HookShared(id self, SEL _cmd) {
     static NSURLSession *session;
@@ -399,11 +438,11 @@ static id MutableIfNeeded(id cls, NSData *data) {
     return [cls isSubclassOfClass:NSMutableData.class] ? [data mutableCopy] : data;
 }
 static id HookDataURL(id self, SEL _cmd, id url) {
-    if (!IsWebURL(url)) return origDataURL(self, _cmd, url);
+    if (gCatalogOnly || !IsWebURL(url)) return origDataURL(self, _cmd, url);
     return MutableIfNeeded(self, TunnelFetch(url, NULL));
 }
 static id HookDataURLOptions(id self, SEL _cmd, id url, NSUInteger options, NSError **error) {
-    if (!IsWebURL(url)) return origDataURLOptions(self, _cmd, url, options, error);
+    if (gCatalogOnly || !IsWebURL(url)) return origDataURLOptions(self, _cmd, url, options, error);
     return MutableIfNeeded(self, TunnelFetch(url, error));
 }
 
@@ -435,6 +474,7 @@ NSDictionary *YTMUWGProxyCounters(void) {
     return @{
         @"configs": @(atomic_load(&gConfigsProxied)),
         @"sessions": @(atomic_load(&gSessionsProxied)),
+        @"sessionsDirect": @(atomic_load(&gSessionsDirect)),
         @"backgroundConfigs": @(atomic_load(&gBackgroundConfigs)),
         @"sharedReplaced": @(atomic_load(&gSharedReplaced)),
         @"proxyFailures": @(atomic_load(&gProxyFailures)),
@@ -722,6 +762,7 @@ NSURLSession *YTMUWGTunnelSession(id<NSURLSessionDelegate> delegate) {
     c.timeoutIntervalForResource = 25;
     c.URLCache = nil;
     c.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    YTMUWGMarkCatalogConfiguration(c); // proxied in lists-only mode too
     ApplyProxy(c); // explicit, independent of the class-method hooks
     return [NSURLSession sessionWithConfiguration:c delegate:delegate delegateQueue:nil];
 }
@@ -831,6 +872,10 @@ static void StartExternalProxy(void) {
         ffmpeg = [NSString stringWithFormat:@"http://%@%@:%@", auth, hostPart, port];
         gFFmpegMode = @"external HTTP proxy";
     }
+    if (gCatalogOnly) {
+        gFFmpegMode = @"direct (lists-only mode)";
+        return;
+    }
     gFFmpegProxy = setenv("http_proxy", ffmpeg.UTF8String, 1) == 0;
     unsetenv("no_proxy");
 }
@@ -838,12 +883,33 @@ static void StartExternalProxy(void) {
 __attribute__((constructor)) static void YTMUWGInit(void) {
     @autoreleasepool {
         gQueue = dispatch_queue_create("ytmu.wireguard", DISPATCH_QUEUE_SERIAL);
+        // Start direct. If the user configures their first connection in the proxy panel,
+        // offer list scope until they explicitly choose full app traffic.
+        NSDictionary *settings = SettingsDict();
+        if (!settings[@"enabled"] && !settings[@"catalogOnly"]) YTMUWGSetSettingCatalogOnly(YES);
         if (!YTMUWGSettingEnabled() || !YTMUMasterEnabled()) return;
+        // Crash-loop guard (#71): a connection that brings the app down at every launch would leave it unusable,
+        // with no way back to the settings. Each launch with the proxy on counts itself until it has run for
+        // kLaunchGuardSeconds; the third launch in a row that never got that far starts direct, with the proxy
+        // switched off and a note for the app to show.
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSInteger unfinished = [defaults integerForKey:@"LayaProxyLaunchGuard"];
+        if (unfinished >= 2) {
+            [defaults removeObjectForKey:@"LayaProxyLaunchGuard"];
+            [defaults setBool:YES forKey:@"LayaProxyDisabledAfterCrashes"];
+            YTMUWGSetSettingEnabled(NO);
+            return;
+        }
+        [defaults setInteger:unfinished + 1 forKey:@"LayaProxyLaunchGuard"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"LayaProxyLaunchGuard"];
+        });
         if (!YTMUWGIsSupportedOS()) {
             atomic_store(&gState, YTMUWGStateUnsupported);
             return;
         }
         gKind = YTMUWGSettingKind();
+        gCatalogOnly = YTMUWGSettingCatalogOnly();
         if (![gKind isEqualToString:YTMUWGKindWireGuard]) {
             StartExternalProxy();
             return;
@@ -860,11 +926,15 @@ __attribute__((constructor)) static void YTMUWGInit(void) {
         YTMUWGInstallTransportPatches();
         // FFmpeg (YTMusicUltimate downloads) has its own HTTP stack; its tls
         // protocol honours http_proxy and tunnels HTTPS via authenticated CONNECT.
-        char proxyURL[128];
-        snprintf(proxyURL, sizeof(proxyURL), "http://%s:%s@127.0.0.1:%d", gUser, gPass, gPort);
-        gFFmpegProxy = setenv("http_proxy", proxyURL, 1) == 0;
-        gFFmpegMode = @"tunnel (local CONNECT)";
-        unsetenv("no_proxy");
+        if (gCatalogOnly) {
+            gFFmpegMode = @"direct (lists-only mode)";
+        } else {
+            char proxyURL[128];
+            snprintf(proxyURL, sizeof(proxyURL), "http://%s:%s@127.0.0.1:%d", gUser, gPass, gPort);
+            gFFmpegProxy = setenv("http_proxy", proxyURL, 1) == 0;
+            gFFmpegMode = @"tunnel (local CONNECT)";
+            unsetenv("no_proxy");
+        }
         ObserveLifecycle();
         StartEngine();
     }
@@ -904,6 +974,8 @@ NSString *YTMUWGDiagnosticsReport(NSDictionary<NSString *, NSString *> *checks) 
     [lines addObject:[NSString stringWithFormat:@"setting.enabled: %@ | active this launch: %@ | supported OS: %@",
         YTMUWGSettingEnabled() ? @"yes" : @"no", gActive ? @"yes" : @"no", YTMUWGIsSupportedOS() ? @"yes" : @"no"]];
     [lines addObject:[NSString stringWithFormat:@"state: %@", YTMUWGStateDescription(YTMUWGCurrentState())]];
+    [lines addObject:[NSString stringWithFormat:@"scope: %@ (setting: %@)",
+        gActive ? (gCatalogOnly ? @"lists only" : @"all traffic") : @"-", YTMUWGSettingCatalogOnly() ? @"lists only" : @"all traffic"]];
     // The external proxy host is intentionally not included.
     NSString *mode = gActive ? gKind : YTMUWGSettingKind();
     [lines addObject:[NSString stringWithFormat:@"mode: %@%@", mode,
@@ -930,8 +1002,8 @@ NSString *YTMUWGDiagnosticsReport(NSDictionary<NSString *, NSString *> *checks) 
         [lines addObject:[NSString stringWithFormat:@"engine: not running %@", N(st[@"error"])]];
     }
     NSDictionary *p = YTMUWGProxyCounters();
-    [lines addObject:[NSString stringWithFormat:@"proxy.applied: configs %@ sessions %@ background %@ sharedSession %@ | failures %@ blocked %@",
-        p[@"configs"], p[@"sessions"], p[@"backgroundConfigs"], p[@"sharedReplaced"], p[@"proxyFailures"], p[@"blockedRequests"]]];
+    [lines addObject:[NSString stringWithFormat:@"proxy.applied: configs %@ sessions %@ (direct %@) background %@ sharedSession %@ | failures %@ blocked %@",
+        p[@"configs"], p[@"sessions"], p[@"sessionsDirect"], p[@"backgroundConfigs"], p[@"sharedReplaced"], p[@"proxyFailures"], p[@"blockedRequests"]]];
     [lines addObject:[NSString stringWithFormat:@"proxy.browser: data stores configured %@ | setup failures %@ (configuration counters, not an egress IP check)",
         p[@"browserConfigs"], p[@"browserConfigFailures"]]];
     [lines addObject:[NSString stringWithFormat:@"proxy.other: http3 requests cleared %@ | NSData URL loads tunnelled %@ | FFmpeg %@ | rebinds %@",

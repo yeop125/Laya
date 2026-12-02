@@ -127,4 +127,15 @@ class AppNavigatorTest {
         assertTrue(navigator.pop())
         assertTrue(navigator.visibleRoute() is AppRoute.LibraryShowAll)
     }
+    @Test fun visualStackInterleavesRoutesAndRepeatedReleasePages() {
+        fun page(id: String) = com.music.laya.data.model.DetailPage(id, id, "", null, com.music.laya.data.model.UiState.Loading)
+        navigator.push(AppRoute.Settings)
+        releases += "album"
+        navigator.push(AppRoute.Spotify)
+        releases += "album"
+        val pages = navigator.destinations(0, releases.map(::page))
+        assertEquals(listOf("tab:0", "route:${navigator.entries[0].id}", "release:0:album", "route:${navigator.entries[1].id}", "release:1:album"), pages.map { it.key })
+        assertEquals(pages.size, pages.map { it.key }.distinct().size)
+    }
+
 }

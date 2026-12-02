@@ -43,7 +43,7 @@ object AppUpdateChecker {
     private const val CACHE_SUBDIR = "updates"
 
     private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/impin2rex/Laya/releases/latest"
+        "https://api.github.com/repos/04pril/Laya/releases/latest"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -72,15 +72,21 @@ object AppUpdateChecker {
                 if (!response.isSuccessful) null else response.body.string()
             } ?: return@runCatching
             val release = json.parseToJsonElement(body) as? JsonObject ?: return@runCatching
-            val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
-            val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
-            val apkUrl = apkAssetUrl(release)
-            val notes = release["body"]?.jsonPrimitive?.contentOrNull
-            val latest = tag.removePrefix("v")
-            if (isNewer(latest, BuildConfig.VERSION_NAME)) {
-                _available.value = UpdateInfo(latest, url, apkUrl, notes)
-            }
+            updateInfo(release, BuildConfig.VERSION_NAME, BuildConfig.UPDATE_APK_KIND, Build.SUPPORTED_ABIS.toList())
+                ?.let { _available.value = it }
         }
+    }
+
+    internal fun updateInfo(release: JsonObject, current: String, kind: String, abis: List<String>): UpdateInfo? {
+        if (release["draft"]?.jsonPrimitive?.contentOrNull == "true" ||
+            release["prerelease"]?.jsonPrimitive?.contentOrNull == "true") return null
+        val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return null
+        val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return null
+        // This repository also publishes iOS releases. Only offer an installable APK for this device.
+        val apk = apkAssetUrl(release, kind, abis) ?: return null
+        val latest = tag.removePrefix("android-").removePrefix("v")
+        if (!isNewer(latest, current)) return null
+        return UpdateInfo(latest, url, apk, release["body"]?.jsonPrimitive?.contentOrNull)
     }
 
     /**
@@ -107,11 +113,10 @@ object AppUpdateChecker {
      * what follows it there is "tv-arm64-v8a", which is neither, so the two
      * never cross. The universal build is taken first, as it installs
      * anywhere; failing that, the split for this device's ABI. A release with
-     * neither leaves [UpdateInfo.apkUrl] null and the UI falls back to opening
-     * the releases page.
+     * neither means this release has no update installable on this device.
      */
-    private fun apkAssetUrl(release: JsonObject): String? = runCatching {
-        val marker = "-${BuildConfig.UPDATE_APK_KIND}-"
+    private fun apkAssetUrl(release: JsonObject, kind: String, abis: List<String>): String? = runCatching {
+        val marker = "-$kind-"
         // What follows the marker in each of this app's APKs — "universal" or an ABI — to its URL.
         val apks = release["assets"]?.jsonArray
             ?.mapNotNull { it as? JsonObject }
@@ -126,7 +131,7 @@ object AppUpdateChecker {
             }
             .orEmpty()
             .toMap()
-        apks["universal"] ?: Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi -> apks[abi.lowercase()] }
+        apks["universal"] ?: abis.firstNotNullOfOrNull { abi -> apks[abi.lowercase()] }
     }.getOrNull()
 
     /**

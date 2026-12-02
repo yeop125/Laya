@@ -39,6 +39,28 @@ class TabletPlayerLayoutTest {
         assertFalse(tabletPlayerLayoutAvailable(true, 1024.dp, 500.dp))
         assertTrue(tabletPlayerLayoutAvailable(true, 1366.dp, 1024.dp))
         assertTrue(tabletPlayerLayoutAvailable(true, 1024.dp, 1366.dp))
+    }
+
+    /** #20: the player an Android window of tablet size takes, by its proportions. */
+    @Test fun expandedShapeFollowsWindowProportions() {
+        val tablet = ExpandedPlayerShape.Tablet
+        val twoColumn = ExpandedPlayerShape.TwoColumn
+        // iPad proportions, either way up: the tablet player, as on the iPad.
+        assertEquals(tablet, expandedPlayerShape(1194.dp, 834.dp))  // 11" on its side, 1.43
+        assertEquals(tablet, expandedPlayerShape(1366.dp, 1024.dp)) // 13" on its side, 1.33
+        assertEquals(tablet, expandedPlayerShape(834.dp, 1194.dp))  // 11" upright, 0.70
+        assertEquals(tablet, expandedPlayerShape(1024.dp, 1366.dp)) // 13" upright, 0.75
+        // A 16:10 Android tablet: two columns on its side, the tablet player upright (0.625).
+        assertEquals(twoColumn, expandedPlayerShape(1280.dp, 800.dp))
+        assertEquals(tablet, expandedPlayerShape(800.dp, 1280.dp))
+        // Near square, like an open Duo or foldable: two columns either way up.
+        assertEquals(twoColumn, expandedPlayerShape(900.dp, 800.dp))
+        assertEquals(twoColumn, expandedPlayerShape(800.dp, 900.dp))
+        // Taller than 0.6: the phone player.
+        assertEquals(ExpandedPlayerShape.Phone, expandedPlayerShape(720.dp, 1280.dp))
+        // Below the tablet player's size the phone rules apply.
+        assertNull(expandedPlayerShape(600.dp, 1194.dp))
+        assertNull(expandedPlayerShape(1024.dp, 500.dp))
         for (width in listOf(768.dp, 834.dp, 900.dp, 1024.dp, 1280.dp, 1366.dp)) {
             val closed = tabletPlayerMetrics(width, false)
             val open = tabletPlayerMetrics(width, true)

@@ -220,7 +220,8 @@ fun Modifier.liquidGlass(
     /** Drawn over the glass in place of the theme's default tint, when set. */
     surfaceTint: Color? = null,
 ): Modifier {
-    if (!isGlassSupported()) return this
+    if (!isGlassSupported()) return background(surfaceTint ?: MaterialTheme.colorScheme.surface, shape)
+        .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     if (reduceDynamicBlur) {
         return background(MaterialTheme.colorScheme.surface, shape)

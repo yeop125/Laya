@@ -6,6 +6,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.window.ComposeUIViewController
 import com.music.laya.sharedui.resources.Res
 import com.music.laya.sharedui.resources.lossless_verify_expired_notice
@@ -45,6 +46,8 @@ import com.music.laya.data.settings.AppSettingsHost
 import com.russhwolf.settings.NSUserDefaultsSettings
 import kotlinx.coroutines.launch
 
+private const val IMAGE_CACHE_BYTES = 100L * 1024 * 1024
+
 /** Entry point called from Swift: hosts the UI with the Swift-side AVFoundation [engine]; [onStatusBarLight] tells the host VC which status bar icon colour the screen needs. */
 @OptIn(ExperimentalComposeUiApi::class)
 fun MainViewController(
@@ -57,11 +60,20 @@ fun MainViewController(
     // Not NSLog: Kotlin strings passed through its C varargs crash (EXC_BAD_ACCESS).
     DebugLog.sink = DebugLog.Sink { level, tag, message, error -> println("$tag/$level: $message ${error ?: ""}") }
     TrackLog.echo = { level, tag, message, error -> println("$tag/$level: $message ${error ?: ""}") }
-    SingletonImageLoader.setSafe { ctx -> ImageLoader.Builder(ctx).components { add(KtorNetworkFetcherFactory()); add(SvgDecoder.Factory()) }.build() }
     val dir = NSFileManager.defaultManager
         .URLsForDirectory(NSApplicationSupportDirectory, NSUserDomainMask).first().let { (it as platform.Foundation.NSURL).path!! }
-    LyricsTranslation.cacheDir = NSFileManager.defaultManager
+    val caches = NSFileManager.defaultManager
         .URLsForDirectory(NSCachesDirectory, NSUserDomainMask).first().let { (it as platform.Foundation.NSURL).path!! }.toPath()
+    // Android's image cache, sized as Android's. Coil's own default sat in tmp/ at up to 2% of the disk.
+    SingletonImageLoader.setSafe { ctx ->
+        ImageLoader.Builder(ctx).components { add(KtorNetworkFetcherFactory()); add(SvgDecoder.Factory()) }
+            .diskCache { coil3.disk.DiskCache.Builder().directory(caches / "image_cache").maxSizeBytes(IMAGE_CACHE_BYTES).build() }
+            .build()
+    }
+    runCatching { okio.FileSystem.SYSTEM.deleteRecursively(okio.FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "coil3_disk_cache") }
+    LyricsTranslation.cacheDir = caches
+    IosSongCache.install(engine, kotlinx.coroutines.MainScope())
+    com.music.laya.data.aifilter.AiSongs.warmUp()
     InnerTubeXResolver.init(
         filesDir = dir.toPath(),
         // ponytail: in-memory, so cached player config is refetched each launch; NSUserDefaults when that hurts.
@@ -87,9 +99,12 @@ fun MainViewController(
     )
     com.music.laya.data.settings.IosCustomization.install(NSUserDefaultsSettings(NSUserDefaults.standardUserDefaults),
         if (com.music.laya.platform.systemLanguageTag().startsWith("ko")) "ko" else "en",
-        defaultFontSize = if (platform.UIKit.UIDevice.currentDevice.userInterfaceIdiom == platform.UIKit.UIUserInterfaceIdiomPad) 48 else 34)
+        defaultFontSize = if (platform.UIKit.UIDevice.currentDevice.userInterfaceIdiom == platform.UIKit.UIUserInterfaceIdiomPad) 48 else 34,
+        defaultRegularYouTubeOnly = NSBundle.mainBundle.objectForInfoDictionaryKey("LayaDefaultRegularYouTubeOnly") == "YES",
+    )
     IosNative.host?.applyLanguage(com.music.laya.data.settings.IosCustomization.language.value)
     IosNative.host?.setCarScreenOn(com.music.laya.data.settings.IosCustomization.keepCarScreenOn.value)
+    IosCacheCleaner.clearIfDue()
     // Falls back to the built-in signature server when a saved one is down.
     kotlinx.coroutines.MainScope().launch { com.music.laya.data.canvas.ArtistSignatureRepository.refreshServer() }
     // The device's own listening record (Replay), under Application Support the way Android keeps it in filesDir.
@@ -98,8 +113,8 @@ fun MainViewController(
     watchIosConnection()
     IosParty.install()
     com.music.laya.ui.screens.PartyPlatform.host = IosPartyPlatform
-    LosslessStore.read = { Keychain.get(it) }
-    LosslessStore.write = { key, value -> Keychain.set(key, value) }
+    // Keychain-backed sessions, their reload, and the renewal reminders (IosLosslessBackground).
+    IosLosslessBackground.startSessions()
     LosslessStore.tidalPlaybackUrl = { manifest ->
         runCatching { DashAudio.parse(manifest, requireFlac = true) }.getOrNull()?.let { plan ->
             val playlist = DashAudio.playlist(plan) { "segment-$it.m4s" }
@@ -108,8 +123,6 @@ fun MainViewController(
         }
     }
     IosLongStream.register = registerTidalHls
-    // A session that ran out while the app was closed is reported (and its source switched off) like any other.
-    com.music.laya.data.sources.lossless.LosslessProvider.all.forEach { it.session.reload() }
     SourceRegistry.init(IosSourcesHost)
     com.music.laya.data.sources.LosslessSource.watchExpiry(kotlinx.coroutines.MainScope()) { provider ->
         val notice = if (provider.session.verificationLoss.value == VerificationLoss.Rejected) {
@@ -121,8 +134,10 @@ fun MainViewController(
     }
     // Names only, in the order they are asked: addon addresses carry their owner's token.
     TrackLog.sourcesLine = {
+        val player = IosPlayer.instance
+        val substitution = player?.song?.let(player::canSubstitute) ?: false
         "sources: " + SourceRegistry.active().joinToString(" > ") { it.displayName }.ifEmpty { "none" } +
-            " substitution=${com.music.laya.data.sources.SourceResolver.canSubstituteForYouTube()}"
+            " substitution=$substitution mode=${com.music.laya.data.settings.IosCustomization.playbackMode.value.name}"
     }
     DetailExtras.host = IosDetailHost
     IosSpotify.restore()
@@ -143,6 +158,9 @@ fun MainViewController(
     // while the canvas resizes on rotation. Transparent lets the host's black background show instead.
     return ComposeUIViewController(configure = { opaque = false }) {
         val language = com.music.laya.data.settings.IosCustomization.language.collectAsState().value
-        key(language) { LayaIosApp(engine, onStatusBarLight) }
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+            key(language) { LayaIosApp(engine, onStatusBarLight) }
+            com.music.laya.ui.components.ColdStartSplash(waitFor = IosSplashGate.ready)
+        }
     }
 }

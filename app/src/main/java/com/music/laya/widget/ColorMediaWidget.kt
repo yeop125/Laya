@@ -43,38 +43,45 @@ abstract class ColorMediaWidget : AppWidgetProvider() {
             val art = coverCard(cover)
             val manager = AppWidgetManager.getInstance(context)
             for (id in ids) {
-                val views = RemoteViews(context.packageName, if (wide) R.layout.widget_color_wide else R.layout.widget_color_square)
-                views.setImageViewBitmap(R.id.color_surface, image)
-                if (art != null) views.setImageViewBitmap(R.id.color_cover, art) else views.setImageViewResource(R.id.color_cover, R.drawable.widget_music_glyph)
-                views.setTextViewText(R.id.color_title, snapshot.title.ifBlank { "Laya" })
-                views.setTextViewText(R.id.color_artist, snapshot.artist)
-                views.setImageViewResource(R.id.color_play, if (snapshot.isPlaying) R.drawable.ic_pod_pause else R.drawable.ic_pod_play)
-                fitDesign(context, views, manager.getAppWidgetOptions(id), wide)
-                for ((view, action) in listOf(R.id.color_play to MediaWidgetActions.ACTION_TOGGLE, R.id.color_previous to MediaWidgetActions.ACTION_PREVIOUS, R.id.color_next to MediaWidgetActions.ACTION_NEXT)) {
-                    views.setOnClickPendingIntent(view, MediaWidgetActions.pendingIntent(context, action))
-                }
-                val intent = Intent(context, MainActivity::class.java).putExtra(PlayerDeepLink.EXTRA_OPEN_PLAYER, true)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                views.setOnClickPendingIntent(R.id.color_root, PendingIntent.getActivity(context, 9400, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-                manager.updateAppWidget(id, views)
+                // One layout per orientation, and the launcher shows the one it is in (#58). Fitted to the portrait size
+                // only, a tablet on its side padded the card for a box taller than the widget: the cover shrank to a
+                // thumbnail, the buttons were pushed out and only the title was left. The card is not redrawn on a
+                // rotation, so both are handed over up front.
+                val options = manager.getAppWidgetOptions(id)
+                val portrait = views(context, snapshot, image, art, wide, WidgetBox.portrait(options))
+                val landscape = views(context, snapshot, image, art, wide, WidgetBox.landscape(options))
+                manager.updateAppWidget(id, RemoteViews(landscape, portrait))
             }
+        }
+
+        private fun views(context: Context, snapshot: MediaWidgetSnapshot, image: Bitmap, art: Bitmap?, wide: Boolean, box: WidgetBox?): RemoteViews {
+            val views = RemoteViews(context.packageName, if (wide) R.layout.widget_color_wide else R.layout.widget_color_square)
+            views.setImageViewBitmap(R.id.color_surface, image)
+            if (art != null) views.setImageViewBitmap(R.id.color_cover, art) else views.setImageViewResource(R.id.color_cover, R.drawable.widget_music_glyph)
+            views.setTextViewText(R.id.color_title, snapshot.title.ifBlank { "Laya" })
+            views.setTextViewText(R.id.color_artist, snapshot.artist)
+            views.setImageViewResource(R.id.color_play, if (snapshot.isPlaying) R.drawable.ic_pod_pause else R.drawable.ic_pod_play)
+            fitDesign(context, views, box, wide)
+            for ((view, action) in listOf(R.id.color_play to MediaWidgetActions.ACTION_TOGGLE, R.id.color_previous to MediaWidgetActions.ACTION_PREVIOUS, R.id.color_next to MediaWidgetActions.ACTION_NEXT)) {
+                views.setOnClickPendingIntent(view, MediaWidgetActions.pendingIntent(context, action))
+            }
+            val intent = Intent(context, MainActivity::class.java).putExtra(PlayerDeepLink.EXTRA_OPEN_PLAYER, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            views.setOnClickPendingIntent(R.id.color_root, PendingIntent.getActivity(context, 9400, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            return views
         }
         /**
          * The iOS card's sizing: its design box (338x158 or 158x158 points) scaled by min(width, height) and centred,
          * as PosterWidgetViews does with `scale`. The layout places everything by weights inside color_box; this
          * gives color_box that aspect and sets what weights can't: text sizes and the glyphs' size in their boxes.
          */
-        private fun fitDesign(context: Context, views: RemoteViews, options: Bundle, wide: Boolean) {
-            val designW = if (wide) 338f else 158f
-            val designH = 158f
-            // Portrait reports min width and max height (the launcher's own convention for the current size).
-            val w = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).toFloat()
-            val h = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).toFloat()
-            val scale = if (w > 0 && h > 0) min(w / designW, h / designH) else 1f
+        private fun fitDesign(context: Context, views: RemoteViews, box: WidgetBox?, wide: Boolean) {
+            val fit = DesignFit.of(box, wide)
+            val scale = fit.scale
             val density = context.resources.displayMetrics.density
             fun px(dp: Float) = (dp * density).roundToInt()
-            if (w > 0 && h > 0) {
-                val padX = px((w - designW * scale) / 2); val padY = px((h - designH * scale) / 2)
+            if (box != null) {
+                val padX = px(fit.padX); val padY = px(fit.padY)
                 views.setViewPadding(R.id.color_box, padX, padY, padX, padY)
             }
             val unit = android.util.TypedValue.COMPLEX_UNIT_DIP // points, as iOS pins Dynamic Type for the card
@@ -152,3 +159,36 @@ abstract class ColorMediaWidget : AppWidgetProvider() {
 }
 class ColorMediaWidgetWide : ColorMediaWidget() { override val wide = true }
 class ColorMediaWidgetSquare : ColorMediaWidget() { override val wide = false }
+
+/** A widget's size in dp for one orientation; null when the launcher has not said. */
+internal data class WidgetBox(val width: Float, val height: Float) {
+    companion object {
+        /** The launcher's convention: upright, the narrowest width and the tallest height it gives the widget. */
+        fun portrait(options: Bundle) = of(options, AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+
+        /** On its side, the widest width and the shortest height. */
+        fun landscape(options: Bundle) = of(options, AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+
+        private fun of(options: Bundle, widthKey: String, heightKey: String): WidgetBox? {
+            val w = options.getInt(widthKey).toFloat()
+            val h = options.getInt(heightKey).toFloat()
+            return if (w > 0 && h > 0) WidgetBox(w, h) else null
+        }
+    }
+}
+
+/**
+ * The iOS card's design box (338x158, or 158x158 square) scaled into [WidgetBox] by min(width, height) and centred:
+ * the scale, and the padding on each side in dp.
+ */
+internal data class DesignFit(val scale: Float, val padX: Float, val padY: Float) {
+    companion object {
+        fun of(box: WidgetBox?, wide: Boolean): DesignFit {
+            val designW = if (wide) 338f else 158f
+            val designH = 158f
+            if (box == null) return DesignFit(1f, 0f, 0f)
+            val scale = min(box.width / designW, box.height / designH)
+            return DesignFit(scale, (box.width - designW * scale) / 2, (box.height - designH * scale) / 2)
+        }
+    }
+}

@@ -122,7 +122,9 @@ data class DesktopStreamFormat(
             sampleRateHz = sampleRateHz,
             channels = channels,
             bitDepth = bitDepth,
-            sourceName = sourceId,
+            // The name the listener knows the source by ("Tidal", "Qobuz"), for the badge under the
+            // seek bar; the id where no source of that id is configured any more.
+            sourceName = sourceId?.let { id -> DesktopSourceRegistry.displayNameFor(id) ?: id },
         )
 
     /** What a lossless stream's samples decode to — 1411 for 16-bit/44.1kHz stereo. */

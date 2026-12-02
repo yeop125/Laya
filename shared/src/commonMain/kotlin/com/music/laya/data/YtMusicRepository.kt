@@ -213,7 +213,7 @@ object YtMusicRepository {
      * Recommended discovery tracks for Quick Picks, strictly excluding listening history and recents.
      */
     suspend fun quickPicks(excludeSongIds: Set<String> = emptySet()): Result<List<Song>> =
-        quickPicksUnfiltered(excludeSongIds).map { songs -> AiSongs.keep(songs) { it.videoId } }
+        quickPicksUnfiltered(excludeSongIds).map { songs -> HiddenSongs.keep(AiSongs.keep(songs) { it.videoId }) { it.videoId } }
 
     private suspend fun quickPicksUnfiltered(excludeSongIds: Set<String>): Result<List<Song>> = call("quickPicks") {
         val homeRaw = runCatching { Innertube.browse("FEmusic_home") }.getOrNull()
@@ -472,8 +472,9 @@ object YtMusicRepository {
 
     /** These shelves without their AI songs, and without a shelf left empty by that. */
     private suspend fun List<HomeShelf>.withoutAi(): List<HomeShelf> {
-        if (!AiSongs.hide.value) return this
-        val kept = AiSongs.keep(flatMap { it.items }) { it.videoId }.toHashSet()
+        if (!AiSongs.hide.value && HiddenSongs.ids.value.isEmpty()) return this
+        val all = flatMap { it.items }
+        val kept = HiddenSongs.keep(if (AiSongs.hide.value) AiSongs.keep(all) { it.videoId } else all) { it.videoId }.toHashSet()
         return map { shelf -> shelf.copy(items = shelf.items.filter { it in kept }) }.filter { it.items.isNotEmpty() }
     }
 
@@ -732,9 +733,11 @@ object YtMusicRepository {
         // The seed stays: it is the song the listener chose; only what radio adds after it is filtered.
         // A longer wait than a feed's: radio is mostly fetched ahead of need, and a song let
         // through unchecked is one the player then has to take back out of the queue.
-        AiSongs.keep(InnertubeParser.parseWatchQueue(Innertube.next(videoId)), waitMs = 12_000) { song ->
+        val kept = AiSongs.keep(InnertubeParser.parseWatchQueue(Innertube.next(videoId)), waitMs = 12_000) { song ->
             song.videoId.takeUnless { it == videoId }
         }
+        // As are the songs the listener said they are not interested in.
+        HiddenSongs.keep(kept) { song -> song.videoId.takeUnless { it == videoId } }
     }
 
     /**

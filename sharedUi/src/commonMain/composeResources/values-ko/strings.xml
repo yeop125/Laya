@@ -1039,4 +1039,6 @@
     <string name="lossless_auto_reverify">앱 켤 때 다시 인증</string>
     <string name="lossless_auto_reverify_subtitle">Tidal·Qobuz 세션이 끝나 꺼졌으면, 앱을 열 때 인증 창을 띄우고 인증되면 다시 켜요</string>
     <string name="settings_home_dial_grid">3 × %1$d</string>
+    <string name="app_icon_liquid_glass">Liquid Glass</string>
+    <string name="app_icon_liquid_glass_dark">Liquid Glass 다크</string>
 </resources>

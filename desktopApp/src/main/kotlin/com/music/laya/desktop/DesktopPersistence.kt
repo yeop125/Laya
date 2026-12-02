@@ -27,6 +27,11 @@ class DesktopPersistence {
 
     fun saveDislikedIds(ids: Set<String>) = writeLines(KEY_DISLIKED_IDS, ids.toList())
 
+    /** Songs marked "Not interested", newest first; see [DesktopNotInterested]. */
+    fun notInterestedSongs(): List<Song> = readSongs(KEY_NOT_INTERESTED)
+
+    fun saveNotInterestedSongs(songs: List<Song>) = writeSongs(KEY_NOT_INTERESTED, songs)
+
     /** Every lyric database, in the order they are asked. */
     fun lyricsSourceOrder(): List<String> =
         // The phone's rule for a saved order meeting a newer build: hidden sources drop out, a new
@@ -299,6 +304,7 @@ class DesktopPersistence {
     private companion object {
         const val KEY_LIKED_IDS = "liked_ids"
         const val KEY_DISLIKED_IDS = "disliked_ids"
+        const val KEY_NOT_INTERESTED = "not_interested_songs"
         const val KEY_HISTORY = "history"
         const val KEY_QUEUE = "queue"
         const val KEY_DOWNLOADS = "downloads"

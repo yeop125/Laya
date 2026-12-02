@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
@@ -107,6 +108,8 @@ internal data class DesktopSongActions(
     val onShare: (Song) -> Unit,
     /** The account history page's own row: take a track off the history. */
     val onRemoveFromHistory: ((Song) -> Unit)? = null,
+    /** Marks the song "Not interested" (or undoes it); see [DesktopNotInterested]. */
+    val onToggleNotInterested: ((Song) -> Unit)? = null,
 )
 
 /**
@@ -253,6 +256,7 @@ internal fun DesktopSongMenuFor(
         onSleepAfterTrack = { actions.onSleepAfterTrack(); close() },
         onShare = { actions.onShare(menuSong); close() },
         onRemoveFromHistory = actions.onRemoveFromHistory?.let { remove -> { remove(menuSong); close() } },
+        onToggleNotInterested = actions.onToggleNotInterested?.let { toggle -> { toggle(menuSong); close() } },
         onMore = onMore,
         onSwitchLyricsQueue = onSwitchLyricsQueue?.let { { it(); close() } },
         queueShowing = queueShowing,
@@ -298,6 +302,8 @@ internal fun DesktopSongMenu(
     onSleepAfterTrack: () -> Unit,
     onShare: () -> Unit,
     onRemoveFromHistory: (() -> Unit)? = null,
+    /** "Not interested" and its undo; null hides the row. */
+    onToggleNotInterested: (() -> Unit)? = null,
     /** Opens the player's own overflow; null on a menu raised from a list. */
     onMore: (() -> Unit)? = null,
     /** Switch the player between lyrics and queue; null when there is no player. */
@@ -471,6 +477,20 @@ internal fun DesktopSongMenu(
         DesktopMenuRow(Icons.Rounded.Radio, DesktopStrings["start_radio", "Start radio"], onClick = onStartRadio)
         DesktopMenuRow(Icons.AutoMirrored.Rounded.PlaylistPlay, DesktopStrings["play_next", "Play next"], onClick = onPlayNext)
         DesktopMenuRow(Icons.AutoMirrored.Rounded.QueueMusic, DesktopStrings["add_to_queue", "Add to queue"], onClick = onAddToQueue)
+        if (!isOffline) onToggleNotInterested?.let { toggle ->
+            val hiddenSongs by DesktopNotInterested.songs.collectAsState()
+            val hidden = hiddenSongs.any { it.videoId == song.videoId }
+            DesktopMenuRow(
+                icon = Icons.Rounded.Block,
+                label = if (hidden) {
+                    DesktopStrings["d_undo_not_interested", "Undo not interested"]
+                } else {
+                    DesktopStrings["d_not_interested", "Not interested"]
+                },
+                tint = if (hidden) DesktopAccent else null,
+                onClick = toggle,
+            )
+        }
         // What the player's content column shows, and the ways of reading the
         // lyrics: one row switches the column between the sheet and the queue,
         // named for whichever is not on screen; the translation the overflow used

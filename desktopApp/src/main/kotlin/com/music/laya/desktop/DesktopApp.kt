@@ -1596,6 +1596,16 @@ fun LayaDesktopApp() {
         }
     }
 
+    /**
+     * "Not interested": the song leaves the upcoming queue (see the effect beside the AI filter's)
+     * and radio, Quick picks and Home stop offering it. Marked while it plays, it is skipped.
+     */
+    fun toggleNotInterested(song: Song) {
+        val hiding = !DesktopNotInterested.contains(song.videoId)
+        DesktopNotInterested.toggle(song)
+        if (hiding && selectedSong?.videoId == song.videoId) playNext()
+    }
+
     fun playPrevious() {
         if (DesktopListenTogether.state.value.controlsLocked) return
         val positionMs = playbackEngine.state.value.positionMs
@@ -2556,6 +2566,7 @@ fun LayaDesktopApp() {
         },
         onSleepAfterTrack = { DesktopSleepTimer.startAfterTrack() },
         onShare = ::shareSong,
+        onToggleNotInterested = ::toggleNotInterested,
     )
 
     /** As Android's MainViewModel.removeFromHistory: the row goes at once and comes back if YouTube refuses. */
@@ -3254,6 +3265,19 @@ fun LayaDesktopApp() {
     LaunchedEffect(liveQueue.songs, liveQueue.index) {
         AiSongs.request(liveQueue.songs.drop(liveQueue.index + 1).filter { it.fromAutoplay }.map { it.videoId })
     }
+    // Songs marked "Not interested" leave the upcoming queue, wherever they came from; the one
+    // playing is skipped where it is marked (toggleNotInterested), so only what is ahead goes here.
+    val notInterested by DesktopNotInterested.songs.collectAsState()
+    LaunchedEffect(notInterested, liveQueue.songs) {
+        if (notInterested.isEmpty() || DesktopListenTogether.state.value.controlsLocked) return@LaunchedEffect
+        val hidden = notInterested.mapTo(HashSet()) { it.videoId }
+        val queue = liveQueue
+        val kept = queue.songs.filterIndexed { i, song -> i <= queue.index || song.videoId !in hidden }
+        if (kept.size != queue.songs.size) {
+            liveQueue = queue.copy(songs = kept)
+            saveQueue()
+        }
+    }
     LaunchedEffect(aiFlagged, hideAi, liveQueue.songs) {
         if (!hideAi || aiFlagged.isEmpty() || DesktopListenTogether.state.value.controlsLocked) return@LaunchedEffect
         val queue = liveQueue
@@ -3612,6 +3636,7 @@ fun LayaDesktopApp() {
         },
         onSleepAfterTrack = { DesktopSleepTimer.startAfterTrack() },
         onShare = ::shareSong,
+        onToggleNotInterested = ::toggleNotInterested,
     )
 
     // What the shared player reads as settings, kept in step with the window's own.
@@ -7531,6 +7556,24 @@ private fun DesktopSettingsScreen(
                         AiSongs.hide.value = it
                         DesktopPersistence().saveBoolean(KEY_HIDE_AI_SONGS, it)
                     }
+                    val notInterestedSongs by DesktopNotInterested.songs.collectAsState()
+                    var showNotInterested by remember { mutableStateOf(false) }
+                    SettingsNavigationRow(
+                        title = DesktopStrings["d_not_interested_songs", "Not interested songs"],
+                        subtitle = if (notInterestedSongs.isEmpty()) {
+                            DesktopStrings["d_not_interested_none", "Songs you mark Not interested appear here"]
+                        } else {
+                            DesktopStrings.format(
+                                "d_not_interested_count",
+                                notInterestedSongs.size,
+                                fallback = "${notInterestedSongs.size} songs kept out of radio, AutoPlay and Home",
+                            )
+                        },
+                        onClick = { showNotInterested = true },
+                    )
+                    if (showNotInterested) {
+                        DesktopNotInterestedDialog(notInterestedSongs) { showNotInterested = false }
+                    }
                     SettingsToggle(
                         DesktopStrings["d_dont_repeat_songs_in_current_session", "Don\u2019t repeat songs in current session"],
                         DesktopStrings["d_autoplay_wont_suggest_a_song_already_played_or_suggested", "AutoPlay won\u2019t suggest a song already played or suggested this session"],
@@ -9527,3 +9570,45 @@ internal object DesktopShortcuts {
 
 /** How soon a sign-in that couldn't be checked (offline at launch) is checked again. */
 private const val UNVERIFIED_RECHECK_MS = 60_000L
+
+/** Every song marked "Not interested", newest first, each with its undo. */
+@Composable
+private fun DesktopNotInterestedDialog(songs: List<Song>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(DesktopStrings["d_not_interested_songs", "Not interested songs"]) },
+        text = {
+            if (songs.isEmpty()) {
+                Text(
+                    DesktopStrings["d_not_interested_none", "Songs you mark Not interested appear here"],
+                    color = DesktopSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                LazyColumn(Modifier.heightIn(max = 420.dp).widthIn(min = 360.dp)) {
+                    items(songs, key = { it.videoId }) { song ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    song.artist,
+                                    color = DesktopSecondary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(onClick = { DesktopNotInterested.remove(song.videoId) }) {
+                                Text(DesktopStrings["queue_undo_action", "Undo"])
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(DesktopStrings["close", "Close"]) } },
+    )
+}

@@ -1845,8 +1845,9 @@ private fun LosslessOrStats(
         )
         nerdStats?.isLossless == true -> LosslessLabel(
             // Same line Tidal, Qobuz and Apple Music draw it at — see
-            // [NerdStats.Snapshot.isHiRes].
-            text = stringResource(if (nerdStats.isHiRes) Res.string.hi_res_lossless else Res.string.lossless),
+            // [NerdStats.Snapshot.isHiRes]. Followed by where it comes from, "· Tidal".
+            text = stringResource(if (nerdStats.isHiRes) Res.string.hi_res_lossless else Res.string.lossless) +
+                sourceSuffix(nerdStats),
             iconPainter = painterResource(Res.drawable.ic_lossless),
             // Shimmer is reserved for the thing that was asked for and
             // confirmed. It is what makes the badge read as an achievement
@@ -1864,7 +1865,7 @@ private fun LosslessOrStats(
         // for a great many tracks is the best copy that exists anywhere the
         // app can reach. See [NerdStats.Snapshot.isHiQuality].
         nerdStats?.isHiQuality == true -> LosslessLabel(
-            text = stringResource(Res.string.high_quality),
+            text = stringResource(Res.string.high_quality) + sourceSuffix(nerdStats),
             animated = false,
             iconPainter = rememberVectorPainter(Icons.Rounded.Headphones),
             // A Material glyph's own size is 24dp; the badge's are drawn small.
@@ -1875,6 +1876,16 @@ private fun LosslessOrStats(
         // The space under the bar is kept for what is worth announcing.
         else -> {}
     }
+}
+
+/**
+ * " · Tidal", " · Qobuz" and the like: the source serving the playing stream, after its quality.
+ * Nothing for YouTube or a local file, and nothing where no source is named.
+ */
+private fun sourceSuffix(stats: NerdStats.Snapshot): String {
+    val name = stats.sourceName?.trim().orEmpty()
+    if (name.isEmpty() || name.contains("youtube", ignoreCase = true)) return ""
+    return " · $name"
 }
 
 /** A quality glyph ahead of the status label. */

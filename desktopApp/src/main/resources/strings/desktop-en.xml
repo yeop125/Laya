@@ -197,4 +197,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Addons</string>
     <string name="search_addons_none">No addons are enabled. Add one in Settings → Sources.</string>
+    <string name="d_not_interested">Not interested</string>
+    <string name="d_undo_not_interested">Undo not interested</string>
+    <string name="d_not_interested_songs">Not interested songs</string>
+    <string name="d_not_interested_none">Songs you mark Not interested appear here</string>
+    <string name="d_not_interested_count">%1$d songs kept out of radio, AutoPlay and Home</string>
 </resources>

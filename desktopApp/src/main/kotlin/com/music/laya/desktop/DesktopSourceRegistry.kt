@@ -815,6 +815,9 @@ internal object DesktopSourceRegistry {
             song.videoId.isNotBlank()
 
     /** The configured source a stream came from, for a log line. */
+    /** The configured source [id]'s display name, or null when there is none. */
+    internal fun displayNameFor(id: String): String? = configs().firstOrNull { it.id == id }?.displayName
+
     internal fun sourceNameFor(stream: DesktopStream): String =
         configs().firstOrNull { it.id == stream.sourceId }?.displayName ?: "a configured source"
 

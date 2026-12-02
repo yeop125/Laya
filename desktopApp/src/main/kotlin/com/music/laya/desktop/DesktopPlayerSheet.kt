@@ -92,6 +92,9 @@ internal fun DesktopPlayerSheet(
             // The window's own buttons on the player too, so it can be minimised or closed
             // without first putting the player away.
             DesktopWindowButtons(Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 10.dp))
+            // Windows draws its own minimize / maximize / close at the top right (1.9.8's
+            // [DesktopWindowsCaptionButtons]); the button above draws nothing there.
+            DesktopWindowsCaptionButtons(Modifier.align(Alignment.TopEnd))
             // The handle the landscape player draws at its top edge, made to do
             // on a click what it promises for a drag.
             Box(

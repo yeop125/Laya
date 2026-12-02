@@ -193,4 +193,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">アドオン</string>
     <string name="search_addons_none">有効なアドオンがありません。設定 → ソースで追加してください。</string>
+    <string name="d_not_interested">興味なし</string>
+    <string name="d_undo_not_interested">興味なしを取り消す</string>
+    <string name="d_not_interested_songs">興味なしの曲</string>
+    <string name="d_not_interested_none">「興味なし」にした曲がここに表示されます</string>
+    <string name="d_not_interested_count">%1$d曲をラジオ、自動再生、ホームから除外中</string>
 </resources>

@@ -193,4 +193,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Addon</string>
     <string name="search_addons_none">Tidak ada addon yang aktif. Tambahkan satu di Pengaturan → Sumber.</string>
+    <string name="d_not_interested">Tidak tertarik</string>
+    <string name="d_undo_not_interested">Batalkan tidak tertarik</string>
+    <string name="d_not_interested_songs">Lagu yang tidak diminati</string>
+    <string name="d_not_interested_none">Lagu yang kamu tandai Tidak tertarik muncul di sini</string>
+    <string name="d_not_interested_count">%1$d lagu tidak ditampilkan di radio, Putar Otomatis, dan Beranda</string>
 </resources>

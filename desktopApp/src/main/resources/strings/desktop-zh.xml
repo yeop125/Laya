@@ -193,4 +193,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">插件</string>
     <string name="search_addons_none">未启用任何插件。请在“设置 → 音源”中添加。</string>
+    <string name="d_not_interested">不感兴趣</string>
+    <string name="d_undo_not_interested">撤销不感兴趣</string>
+    <string name="d_not_interested_songs">不感兴趣的歌曲</string>
+    <string name="d_not_interested_none">标记为不感兴趣的歌曲会显示在这里</string>
+    <string name="d_not_interested_count">已将 %1$d 首歌曲排除在电台、自动播放和首页之外</string>
 </resources>

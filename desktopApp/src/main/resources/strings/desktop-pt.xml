@@ -195,4 +195,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Complementos</string>
     <string name="search_addons_none">Nenhum addon ativado. Adicione um em Configurações → Fontes.</string>
+    <string name="d_not_interested">Não tenho interesse</string>
+    <string name="d_undo_not_interested">Desfazer “Não tenho interesse”</string>
+    <string name="d_not_interested_songs">Músicas sem interesse</string>
+    <string name="d_not_interested_none">As músicas marcadas como “Não tenho interesse” aparecem aqui</string>
+    <string name="d_not_interested_count">%1$d músicas fora do rádio, da reprodução automática e do início</string>
 </resources>

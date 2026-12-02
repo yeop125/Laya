@@ -195,4 +195,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Complementos</string>
     <string name="search_addons_none">No hay addons activados. Añade uno en Ajustes → Fuentes.</string>
+    <string name="d_not_interested">No me interesa</string>
+    <string name="d_undo_not_interested">Deshacer «No me interesa»</string>
+    <string name="d_not_interested_songs">Canciones que no te interesan</string>
+    <string name="d_not_interested_none">Aquí aparecen las canciones que marques como «No me interesa»</string>
+    <string name="d_not_interested_count">%1$d canciones fuera de la radio, la reproducción automática y el inicio</string>
 </resources>

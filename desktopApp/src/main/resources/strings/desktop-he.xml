@@ -197,4 +197,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">תוספים</string>
     <string name="search_addons_none">אין תוספים מופעלים. אפשר להוסיף אחד בהגדרות ← מקורות.</string>
+    <string name="d_not_interested">לא מעניין</string>
+    <string name="d_undo_not_interested">ביטול „לא מעניין“</string>
+    <string name="d_not_interested_songs">שירים שלא מעניינים</string>
+    <string name="d_not_interested_none">שירים שסימנת „לא מעניין“ יופיעו כאן</string>
+    <string name="d_not_interested_count">%1$d שירים לא יופיעו ברדיו, בהפעלה האוטומטית ובבית</string>
 </resources>

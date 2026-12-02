@@ -195,4 +195,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Add-ons</string>
     <string name="search_addons_none">Es sind keine Addons aktiviert. Füge eines unter Einstellungen → Quellen hinzu.</string>
+    <string name="d_not_interested">Kein Interesse</string>
+    <string name="d_undo_not_interested">Kein Interesse rückgängig</string>
+    <string name="d_not_interested_songs">Songs ohne Interesse</string>
+    <string name="d_not_interested_none">Hier erscheinen Songs, die du mit „Kein Interesse“ markierst</string>
+    <string name="d_not_interested_count">%1$d Songs aus Radio, AutoPlay und Startseite ausgeschlossen</string>
 </resources>

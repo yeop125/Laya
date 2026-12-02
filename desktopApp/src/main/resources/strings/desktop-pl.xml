@@ -199,4 +199,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Dodatki</string>
     <string name="search_addons_none">Brak włączonych dodatków. Dodaj jeden w Ustawienia → Źródła.</string>
+    <string name="d_not_interested">Nie interesuje mnie</string>
+    <string name="d_undo_not_interested">Cofnij „Nie interesuje mnie”</string>
+    <string name="d_not_interested_songs">Utwory, które cię nie interesują</string>
+    <string name="d_not_interested_none">Tu pojawią się utwory oznaczone „Nie interesuje mnie”</string>
+    <string name="d_not_interested_count">Utwory wykluczone z radia, autoodtwarzania i strony głównej: %1$d</string>
 </resources>

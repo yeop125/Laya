@@ -195,4 +195,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Eklentiler</string>
     <string name="search_addons_none">Etkin eklenti yok. Ayarlar → Kaynaklar bölümünden bir tane ekleyin.</string>
+    <string name="d_not_interested">İlgilenmiyorum</string>
+    <string name="d_undo_not_interested">İlgilenmiyorum işaretini geri al</string>
+    <string name="d_not_interested_songs">İlgilenmediğin şarkılar</string>
+    <string name="d_not_interested_none">İlgilenmiyorum olarak işaretlediğin şarkılar burada görünür</string>
+    <string name="d_not_interested_count">%1$d şarkı radyo, otomatik oynatma ve ana sayfa dışında tutuluyor</string>
 </resources>

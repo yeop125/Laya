@@ -195,4 +195,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">অ্যাডঅন</string>
     <string name="search_addons_none">কোনো অ্যাডঅন চালু নেই। সেটিংস → সোর্স থেকে একটি যোগ করুন।</string>
+    <string name="d_not_interested">আগ্রহ নেই</string>
+    <string name="d_undo_not_interested">“আগ্রহ নেই” বাতিল</string>
+    <string name="d_not_interested_songs">আগ্রহ নেই এমন গান</string>
+    <string name="d_not_interested_none">“আগ্রহ নেই” চিহ্নিত গান এখানে দেখাবে</string>
+    <string name="d_not_interested_count">%1$dটি গান রেডিও, অটোপ্লে ও হোম থেকে বাদ</string>
 </resources>

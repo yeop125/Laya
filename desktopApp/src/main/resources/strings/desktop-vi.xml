@@ -193,4 +193,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Addon</string>
     <string name="search_addons_none">Chưa bật addon nào. Hãy thêm một addon trong Cài đặt → Nguồn.</string>
+    <string name="d_not_interested">Không quan tâm</string>
+    <string name="d_undo_not_interested">Hoàn tác không quan tâm</string>
+    <string name="d_not_interested_songs">Bài hát không quan tâm</string>
+    <string name="d_not_interested_none">Các bài hát bạn đánh dấu Không quan tâm sẽ xuất hiện ở đây</string>
+    <string name="d_not_interested_count">%1$d bài hát bị loại khỏi radio, tự động phát và trang chủ</string>
 </resources>

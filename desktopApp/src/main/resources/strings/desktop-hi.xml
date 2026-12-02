@@ -195,4 +195,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">ऐडऑन</string>
     <string name="search_addons_none">कोई ऐडऑन चालू नहीं है। सेटिंग → स्रोत में जाकर एक जोड़ें।</string>
+    <string name="d_not_interested">दिलचस्पी नहीं</string>
+    <string name="d_undo_not_interested">“दिलचस्पी नहीं” हटाएँ</string>
+    <string name="d_not_interested_songs">जिन गानों में दिलचस्पी नहीं</string>
+    <string name="d_not_interested_none">“दिलचस्पी नहीं” चिह्नित गाने यहाँ दिखेंगे</string>
+    <string name="d_not_interested_count">%1$d गाने रेडियो, ऑटोप्ले और होम से बाहर रखे गए</string>
 </resources>

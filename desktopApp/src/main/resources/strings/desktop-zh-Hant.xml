@@ -193,4 +193,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">外掛</string>
     <string name="search_addons_none">尚未啟用任何外掛。請在「設定 → 來源」中新增。</string>
+    <string name="d_not_interested">不感興趣</string>
+    <string name="d_undo_not_interested">取消不感興趣</string>
+    <string name="d_not_interested_songs">不感興趣的歌曲</string>
+    <string name="d_not_interested_none">標記為不感興趣的歌曲會顯示在這裡</string>
+    <string name="d_not_interested_count">已將 %1$d 首歌曲排除在電台、自動播放和首頁之外</string>
 </resources>

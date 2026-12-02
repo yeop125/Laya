@@ -195,4 +195,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Modules complémentaires</string>
     <string name="search_addons_none">Aucun addon n\'est activé. Ajoutez-en un dans Réglages → Sources.</string>
+    <string name="d_not_interested">Pas intéressé</string>
+    <string name="d_undo_not_interested">Annuler « Pas intéressé »</string>
+    <string name="d_not_interested_songs">Titres sans intérêt</string>
+    <string name="d_not_interested_none">Les titres marqués « Pas intéressé » apparaissent ici</string>
+    <string name="d_not_interested_count">%1$d titres exclus de la radio, de la lecture auto et de l’accueil</string>
 </resources>

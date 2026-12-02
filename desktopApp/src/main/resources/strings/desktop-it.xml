@@ -195,4 +195,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Addon</string>
     <string name="search_addons_none">Nessun addon attivo. Aggiungine uno in Impostazioni → Fonti.</string>
+    <string name="d_not_interested">Non mi interessa</string>
+    <string name="d_undo_not_interested">Annulla «Non mi interessa»</string>
+    <string name="d_not_interested_songs">Brani che non ti interessano</string>
+    <string name="d_not_interested_none">Qui compaiono i brani segnati come «Non mi interessa»</string>
+    <string name="d_not_interested_count">%1$d brani esclusi da radio, riproduzione automatica e Home</string>
 </resources>

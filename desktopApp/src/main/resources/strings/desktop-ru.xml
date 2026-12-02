@@ -199,4 +199,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">Аддоны</string>
     <string name="search_addons_none">Нет включённых аддонов. Добавьте аддон в Настройки → Источники.</string>
+    <string name="d_not_interested">Не интересно</string>
+    <string name="d_undo_not_interested">Отменить «Не интересно»</string>
+    <string name="d_not_interested_songs">Неинтересные треки</string>
+    <string name="d_not_interested_none">Здесь появятся треки, отмеченные «Не интересно»</string>
+    <string name="d_not_interested_count">Треков исключено из радио, автовоспроизведения и главной: %1$d</string>
 </resources>

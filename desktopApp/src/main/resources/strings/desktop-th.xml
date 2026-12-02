@@ -193,4 +193,9 @@
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_addons">แอดออน</string>
     <string name="search_addons_none">ยังไม่ได้เปิดใช้แอดออน เพิ่มได้ที่ การตั้งค่า → แหล่งที่มา</string>
+    <string name="d_not_interested">ไม่สนใจ</string>
+    <string name="d_undo_not_interested">ยกเลิกไม่สนใจ</string>
+    <string name="d_not_interested_songs">เพลงที่ไม่สนใจ</string>
+    <string name="d_not_interested_none">เพลงที่คุณทำเครื่องหมายว่าไม่สนใจจะแสดงที่นี่</string>
+    <string name="d_not_interested_count">ไม่แสดง %1$d เพลงในวิทยุ เล่นอัตโนมัติ และหน้าแรก</string>
 </resources>

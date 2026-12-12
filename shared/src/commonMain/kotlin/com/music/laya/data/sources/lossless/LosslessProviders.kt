@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /** One catalogue row from a lossless provider, before a platform turns it into its own Song. */
@@ -133,7 +134,7 @@ sealed class LosslessProvider(val id: String, val label: String, appVersion: Str
         // LOSSLESS (16/44.1). The broker answers with a plain FLAC URL or, more often now, a DASH
         // manifest of FLAC segments, which is saved where the player can open it.
         override suspend fun stream(trackId: String): LosslessStream? {
-            if (preferHiRes && hiResRefusals < HI_RES_GIVE_UP_AFTER) {
+            if (preferHiRes && hiResRefusals < HI_RES_GIVE_UP_AFTER && Clock.System.now() >= hiResPausedUntil) {
                 var refused = true
                 val hiRes = try {
                     streamAt(trackId, "HI_RES_LOSSLESS")
@@ -147,6 +148,14 @@ sealed class LosslessProvider(val id: String, val label: String, appVersion: Str
                     // ("Provider temporarily unavailable") or a network failure says nothing about it.
                     refused = failure is ZarzException && HTTP_4XX.containsMatchIn(failure.message.orEmpty())
                     TrackLog.w(TAG, "Tidal: no hi-res for $trackId (${failure.message}); asking for LOSSLESS")
+                    // "Provider temporarily unavailable": the broker retries it twice before saying
+                    // so, and the tier then stayed unavailable for every track — about a minute
+                    // lost on each before LOSSLESS was even asked for, long enough to lose the race
+                    // to YouTube outright. Not a refusal of the tier, but not worth asking again soon.
+                    if (!refused) {
+                        hiResPausedUntil = Clock.System.now() + HI_RES_PAUSE_MINUTES.minutes
+                        TrackLog.w(TAG, "Tidal: not asking for hi-res for $HI_RES_PAUSE_MINUTES minutes")
+                    }
                     null
                 }
                 if (hiRes != null) {
@@ -162,6 +171,11 @@ sealed class LosslessProvider(val id: String, val label: String, appVersion: Str
         }
 
         private const val HI_RES_GIVE_UP_AFTER = 2
+        private const val HI_RES_PAUSE_MINUTES = 15
+
+        /** Until when hi-res is not asked for, after the broker said it was unavailable. */
+        @kotlin.concurrent.Volatile
+        private var hiResPausedUntil: Instant = Instant.DISTANT_PAST
         private val HTTP_4XX = Regex("HTTP 4[0-9][0-9]")
 
         private suspend fun streamAt(trackId: String, quality: String): LosslessStream? {

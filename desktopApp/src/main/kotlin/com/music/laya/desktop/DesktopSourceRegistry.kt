@@ -412,7 +412,17 @@ internal object DesktopSourceRegistry {
             )
         }
         val lookup = scope.async {
-            withTimeoutOrNull(SUBSTITUTE_TIMEOUT_MS) { firstSubstitute(higher, song, quality) }
+            var answered = false
+            withTimeoutOrNull(SUBSTITUTE_TIMEOUT_MS) {
+                firstSubstitute(higher, song, quality).also { answered = true }
+            }.also {
+                if (!answered) {
+                    DesktopTrackLog.log(
+                        "${higher.joinToString { it.descriptor.name }} gave no answer for '${song.title}' within " +
+                            "${SUBSTITUTE_TIMEOUT_MS / 1_000}s; asking again later",
+                    )
+                }
+            }
         }
         val fallback = scope.async { youtube.resolve(song, quality).getOrNull() }
 
@@ -666,9 +676,10 @@ internal object DesktopSourceRegistry {
         quality: String?,
         accept: suspend (DesktopStream) -> Boolean = { true },
     ): DesktopStream? = coroutineScope {
+        val names = mutableMapOf<Deferred<DesktopStream?>, String>()
         val running = sources
             .map { source ->
-                async { openBest(source, song, quality) }
+                async { openBest(source, song, quality) }.also { names[it] = source.descriptor.name }
             }
             .toMutableList()
         try {
@@ -677,7 +688,19 @@ internal object DesktopSourceRegistry {
                     running.forEach { candidate -> candidate.onAwait { candidate } }
                 }
                 running -= done
-                done.await()?.let { if (accept(it)) return@coroutineScope it }
+                done.await()?.let { stream ->
+                    if (accept(stream)) {
+                        // The rest are stopped here without a word otherwise, which read as if
+                        // they had found nothing ("Tidal is never used").
+                        if (running.isNotEmpty()) {
+                            DesktopTrackLog.log(
+                                "${names[done]} answered first for '${song.title}'; " +
+                                    "${running.mapNotNull { names[it] }.joinToString()} still looking, stopped",
+                            )
+                        }
+                        return@coroutineScope stream
+                    }
+                }
             }
             null
         } finally {

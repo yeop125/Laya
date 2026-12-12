@@ -445,10 +445,16 @@ class DesktopPlaybackEngine(
     private suspend fun take(song: Song, better: DesktopStream?): Boolean {
         if (better == null) return false
         val current = _state.value
-        if (current.song?.videoId != song.videoId) return true
+        if (current.song?.videoId != song.videoId) {
+            DesktopTrackLog.log("not upgrading '${song.title}': it is no longer playing")
+            return true
+        }
         // Gone back to the lighter copy because this one could not keep up: not again this song,
         // nor any other while the connection is slow.
-        if (fellBackFor == song.videoId) return true
+        if (fellBackFor == song.videoId) {
+            DesktopTrackLog.log("not upgrading '${song.title}': it already went back from a copy that could not keep up")
+            return true
+        }
         if (better.format.isLossless && losslessOnHold()) {
             DesktopTrackLog.log("keeping '${song.title}' on what is playing: lossless is on hold while the connection is slow")
             return true
@@ -624,6 +630,15 @@ class DesktopPlaybackEngine(
             )
         }
     }
+
+    /**
+     * One copy of one track, for the karaoke stems: its id and a hash of its URL. The URL itself
+     * went into every karaoke log line — a whole signed stream address with this connection's IP in
+     * it, hundreds of characters a line.
+     */
+    private fun karaokeKey(track: Track): String =
+        "${track.song.videoId}|${track.stream.sourceId ?: "file"}|" +
+            Integer.toHexString(track.stream.url.hashCode())
 
     /** The song and copy [swapStream] is opening, so a second search does not open it again. */
     @Volatile private var swappingIn: Pair<String, String>? = null
@@ -929,6 +944,7 @@ class DesktopPlaybackEngine(
             val better = runCatching { pending.await() }.getOrNull()
                 ?.takeIf { DesktopMusicSources.worthSwapping(it.format, opened.format) }
             if (better == null || (better.format.isLossless && losslessOnHold())) {
+                if (better != null) DesktopTrackLog.log("incoming '${song.title}': lossless is on hold, staying on YouTube")
                 settleIncomingSearch(song)
                 return@launch
             }
@@ -950,13 +966,24 @@ class DesktopPlaybackEngine(
                             settleIncomingSearch(song)
                             return@fold
                         }
+                        DesktopTrackLog.log("incoming '${song.title}': ${probe.measured}")
                         it.fallback = opened
                         commands += Command.ReplaceUpcoming(it)
                     },
-                    onFailure = { settleIncomingSearch(song) },
+                    onFailure = { failure ->
+                        DesktopTrackLog.log(
+                            "incoming '${song.title}': could not open the copy from " +
+                                "${DesktopMusicSources.sourceNameFor(better)}: ${failure.message}",
+                        )
+                        settleIncomingSearch(song)
+                    },
                 )
                 return@launch
             }
+            DesktopTrackLog.log(
+                "'${song.title}': ${better.format.summary.ifBlank { "a better copy" }} from " +
+                    "${DesktopMusicSources.sourceNameFor(better)} arrived after it started; handing it to the playing track",
+            )
             playingUpgrade(song, better)
         }
     }
@@ -985,11 +1012,13 @@ class DesktopPlaybackEngine(
                 }
                 // Skipped past, or never reached.
                 if (!playing && upcoming?.song?.videoId != song.videoId) {
+                    DesktopTrackLog.log("not upgrading '${song.title}': skipped before its better copy arrived")
                     settleIncomingSearch(song)
                     return@launch
                 }
                 delay(BLEND_WAIT_POLL_MS)
             }
+            DesktopTrackLog.log("not upgrading '${song.title}': its blend did not finish in time")
             settleIncomingSearch(song)
         }
     }
@@ -1043,7 +1072,7 @@ class DesktopPlaybackEngine(
      * its id, for the length of the track — see [swapVersion].
      */
     private val versionStreams = java.util.concurrent.ConcurrentHashMap<String, DesktopStream>()
-    private var upcoming: Track? = null
+    @Volatile private var upcoming: Track? = null
     private var speedProcessor: DesktopAudioSpeed? = null
     /** One widener per side of a mix, because widening is a property of a track. */
     private var spatial: DesktopSpatialAudio? = null
@@ -1090,7 +1119,7 @@ class DesktopPlaybackEngine(
     private var swapBuffer = FloatArray(0)
     private var swapBuffered = 0
 
-    private var fadeRemaining = 0
+    @Volatile private var fadeRemaining = 0
 
     /**
      * The AutoMix pair the artwork dissolves across, published from this audio thread only — see
@@ -1607,8 +1636,11 @@ class DesktopPlaybackEngine(
             return
         }
         upcoming = null
-        nextDeckOpenId = null
-        nextSong = null
+        // Only if they still name this track: by the time the audio thread gets here the app has
+        // usually asked for the track after it already, and clearing that made the next ask (on
+        // the queue's next change) resolve it a second time — two searches, two lossless copies.
+        if (nextDeckOpenId == song.videoId) nextDeckOpenId = null
+        if (nextSong?.videoId == song.videoId) nextSong = null
         blendActive = false
         // Automix may have moved it to its cue point, and read it through the blend's buffer.
         if (track.preCuedUs > 0 || track.startUs != 0L || track.dropDecodedSamples > 0) {
@@ -2508,7 +2540,7 @@ class DesktopPlaybackEngine(
     private fun bindKaraoke(track: Track) {
         val ready = karaokeEnabled || Karaoke.warm.value
         track.karaoke.bind(
-            if (ready) KaraokeStems.forTrack("${track.song.videoId}|${track.stream.url}", track.song.videoId) {
+            if (ready) KaraokeStems.forTrack(karaokeKey(track), track.song.videoId) {
                 DesktopKaraokeStream.open(track.stream)
             } else {
                 null

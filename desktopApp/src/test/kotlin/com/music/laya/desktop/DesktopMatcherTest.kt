@@ -47,6 +47,18 @@ class DesktopMatcherTest {
     }
 
     @Test
+    fun aLanguageVersionIsNotTakenForTheOriginal() {
+        val target = Song(videoId = "p43JQCjf584", title = "TT", artist = "TWICE", thumbnailUrl = null, durationText = "3:34")
+        val japanese = Song(videoId = "lossless:qobuz:1", title = "TT (Japanese Ver.)", artist = "Twice", thumbnailUrl = null, durationText = "3:34")
+        assertNull(DesktopTrackMatcher.best(listOf(japanese), target))
+        val original = Song(videoId = "lossless:qobuz:2", title = "TT", artist = "Twice", thumbnailUrl = null, durationText = "3:34")
+        assertNotNull(DesktopTrackMatcher.best(listOf(japanese, original), target))
+        // Asked for the Japanese version, the Japanese version still matches, whichever spelling.
+        val askedJapanese = target.copy(title = "TT (Japanese Version)")
+        assertNotNull(DesktopTrackMatcher.best(listOf(japanese), askedJapanese))
+    }
+
+    @Test
     fun accentsStillFoldIntoThePlainLetters() {
         val target = Song(videoId = "b", title = "Déjà Vu", artist = "Beyoncé", thumbnailUrl = null, durationText = "4:00")
         val plain = Song(videoId = "c", title = "Deja Vu", artist = "Beyonce", thumbnailUrl = null, durationText = "4:00")

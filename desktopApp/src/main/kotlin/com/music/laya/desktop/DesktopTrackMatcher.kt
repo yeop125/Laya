@@ -157,7 +157,8 @@ internal object DesktopTrackMatcher {
             .filter { it.isNotEmpty() }
         if (words.isEmpty()) return null
         if (words.joinToString("") in NEUTRAL_SEGMENTS) return null
-        val marks = words.filter { it in VERSION_WORDS }
+        // "Ver." is "Version", so "(English Ver.)" and "(English Version)" are one marker.
+        val marks = words.map { if (it == "ver") "version" else it }.filter { it in VERSION_WORDS }
         if (marks.isNotEmpty()) {
             versions += marks
             return null
@@ -237,6 +238,9 @@ internal object DesktopTrackMatcher {
         "version", "mix", "dub", "vip", "session", "sessions",
         "sped", "slowed", "reverb", "nightcore", "lofi", "orchestral", "symphonic",
         "part", "pt", "chapter",
+        // A language version is another recording: asked for "TT", Qobuz answered with
+        // "TT (Japanese Ver.)", which played in place of the Korean original.
+        "japanese", "english", "korean", "chinese", "mandarin", "spanish", "thai", "jpn", "eng", "kor",
     )
 
     private val NEUTRAL_SEGMENTS = setOf(

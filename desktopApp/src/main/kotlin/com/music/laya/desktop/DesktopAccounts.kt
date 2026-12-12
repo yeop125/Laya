@@ -381,15 +381,48 @@ internal object DesktopAccounts {
         if (stored) {
             persistence.saveString(cookieFallbackKey(accountId), "")
         } else {
-            DesktopTrackLog.log("no keyring available; keeping the session in preferences instead")
-            DesktopPreferenceChunks.write(persistence.preferences, cookieFallbackKey(accountId), cookie)
+            // Said once a run: the cookie rotates every ten minutes, and each rotation said it again.
+            if (!warnedNoKeyring) {
+                warnedNoKeyring = true
+                DesktopTrackLog.log(
+                    if (DesktopPlatform.isWindows) {
+                        "no keyring; keeping the session in preferences, sealed with Windows DPAPI"
+                    } else {
+                        "no keyring available; keeping the session in preferences instead"
+                    },
+                )
+            }
+            DesktopPreferenceChunks.write(persistence.preferences, cookieFallbackKey(accountId), sealFallback(cookie))
         }
     }
 
     fun cookieOf(accountId: String): String? =
         DesktopSecretStore.lookup(attributesFor(accountId))?.toString(Charsets.UTF_8)?.takeIf { it.isNotBlank() }
             ?: DesktopPreferenceChunks.read(persistence.preferences, cookieFallbackKey(accountId))
+                ?.let(::openFallback)
                 ?.takeIf { it.isNotBlank() }
+
+    private var warnedNoKeyring = false
+
+    /**
+     * Windows has no keyring this app talks to, so the session cookie went into the registry as
+     * plain text. Sealed with DPAPI there (readable only by this Windows user), as the Tidal and
+     * Qobuz sessions already are; elsewhere kept as it was. A value saved before this reads as is.
+     */
+    private fun sealFallback(cookie: String): String {
+        if (!DesktopPlatform.isWindows) return cookie
+        val sealed = DesktopWindowsCrypto.protect(cookie.toByteArray(Charsets.UTF_8)) ?: return cookie
+        return DPAPI_PREFIX + java.util.Base64.getEncoder().encodeToString(sealed)
+    }
+
+    private fun openFallback(stored: String): String? {
+        if (!stored.startsWith(DPAPI_PREFIX)) return stored
+        val sealed = runCatching { java.util.Base64.getDecoder().decode(stored.removePrefix(DPAPI_PREFIX)) }.getOrNull()
+            ?: return null
+        return DesktopWindowsCrypto.unprotect(sealed)?.toString(Charsets.UTF_8)
+    }
+
+    private const val DPAPI_PREFIX = "dpapi:"
 
     private fun cookieFallbackKey(accountId: String) = "google_cookie_$accountId"
 

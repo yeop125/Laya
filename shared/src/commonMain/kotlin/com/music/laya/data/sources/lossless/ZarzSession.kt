@@ -334,6 +334,11 @@ class ZarzSession internal constructor(
             TrackLog.d(TAG, "$appVersion: broker granted a new session without a check; ends ${describeExpiry()}")
             return true
         }
+        TrackLog.d(
+            TAG,
+            "$appVersion: bootstrap after the refusal " +
+                if (challenge.isEmpty()) "gave back the same session" else "asked for the captcha",
+        )
         return false
     }
 

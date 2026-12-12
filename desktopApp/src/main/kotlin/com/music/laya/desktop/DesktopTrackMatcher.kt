@@ -18,6 +18,12 @@ internal object DesktopTrackMatcher {
          * `Stereotype (색안경)` — which is the same song's name as a catalogue may file it.
          */
         val alternates: List<List<String>> = emptyList(),
+        /**
+         * Every word of the asides that held a version marker, in order: "(Solo Version)" is
+         * "solo version" here and only "version" in [versions]. What a catalogue is asked for;
+         * [versions] stays what two titles are compared on.
+         */
+        val versionPhrase: List<String> = versions.toList(),
     ) {
         /** Every name the title goes by, each as one run of letters. */
         val cores: Set<String>
@@ -42,11 +48,11 @@ internal object DesktopTrackMatcher {
     /** What to ask a catalogue for, in the order to ask it. */
     fun queries(target: Song): List<String> {
         val parts = parseTitle(target.title, target.artist)
-        val title = (parts.words + parts.versions).joinToString(" ")
+        val title = (parts.words + parts.versionPhrase).joinToString(" ")
         val artist = primaryArtist(target.artist)
         // The title as given, then each name it also goes by: a K-pop title is often the Korean
         // name with the English one in brackets, and a catalogue may hold either.
-        val titles = (listOf(title) + parts.alternates.map { (it + parts.versions).joinToString(" ") })
+        val titles = (listOf(title) + parts.alternates.map { (it + parts.versionPhrase).joinToString(" ") })
             .filter { it.isNotBlank() }
             .distinct()
         return titles.flatMap { name -> if (artist.isBlank()) listOf(name) else listOf("$name $artist", name) }
@@ -55,7 +61,7 @@ internal object DesktopTrackMatcher {
 
     /** The title with the packaging taken off, version markers kept. */
     internal fun searchableTitle(title: String, artist: String = ""): String =
-        parseTitle(title, artist).let { (it.words + it.versions).joinToString(" ") }
+        parseTitle(title, artist).let { (it.words + it.versionPhrase).joinToString(" ") }
 
     /** The first credited artist — who a catalogue is most likely to file the track under. */
     internal fun primaryArtist(artist: String): String =
@@ -99,6 +105,7 @@ internal object DesktopTrackMatcher {
     /** A title split into its core words and the qualifiers around them. */
     internal fun parseTitle(raw: String, artist: String = ""): TitleParts {
         val versions = sortedSetOf<String>()
+        val phrase = mutableListOf<String>()
         val asides = mutableListOf<List<String>>()
         var text = fold(raw).replace("&", " and ")
 
@@ -107,14 +114,14 @@ internal object DesktopTrackMatcher {
         repeat(BRACKET_PASSES) {
             if (!BRACKETED.containsMatchIn(text)) return@repeat
             text = BRACKETED.replace(text) { match ->
-                classify(match.groupValues[1], versions)?.let(asides::add)
+                classify(match.groupValues[1], versions, phrase)?.let(asides::add)
                 " "
             }
         }
         // An unbalanced bracket — a title truncated mid-aside — takes the rest of the line with it
         // rather than leaving half an aside in the core.
         text.indexOfFirst { it == '(' || it == '[' }.takeIf { it >= 0 }?.let { open ->
-            classify(text.substring(open), versions)
+            classify(text.substring(open), versions, phrase)
             text = text.substring(0, open)
         }
         // Dash- and pipe-separated tails.
@@ -123,10 +130,10 @@ internal object DesktopTrackMatcher {
             val head = text.substring(0, dash.range.first)
             val tail = text.substring(dash.range.last + 1)
             text = if (isArtistName(head, artist)) {
-                classify(head, versions)
+                classify(head, versions, phrase)
                 tail
             } else {
-                classify(tail, versions)
+                classify(tail, versions, phrase)
                 head
             }
         }
@@ -144,14 +151,20 @@ internal object DesktopTrackMatcher {
         // the same script are a subtitle or a credit, not a translation.
         val titleIsLatin = words.joinToString("").isLatin()
         val alternates = asides.filter { it.joinToString("").isLatin() != titleIsLatin }
-        return TitleParts(words = words, core = words.joinToString(""), versions = versions, alternates = alternates)
+        return TitleParts(
+            words = words,
+            core = words.joinToString(""),
+            versions = versions,
+            alternates = alternates,
+            versionPhrase = phrase.distinct(),
+        )
     }
 
     /**
      * Files one dropped segment under [versions], or discards it. Returns its words when it was
      * neither packaging nor a version marker: an aside that may be another name for the title.
      */
-    private fun classify(segment: String, versions: MutableSet<String>): List<String>? {
+    private fun classify(segment: String, versions: MutableSet<String>, phrase: MutableList<String>): List<String>? {
         val words = segment.split(WORD_SEPARATOR)
             .map { it.replace(NON_ALNUM, "") }
             .filter { it.isNotEmpty() }
@@ -161,6 +174,9 @@ internal object DesktopTrackMatcher {
         val marks = words.map { if (it == "ver") "version" else it }.filter { it in VERSION_WORDS }
         if (marks.isNotEmpty()) {
             versions += marks
+            // Asked for "I (Solo Version)", the catalogues were asked for "i version".
+            // A long aside ("Live at Wembley Stadium 2012") only narrows a search: its markers alone.
+            phrase += if (words.size <= 3) words.map { if (it == "ver") "version" else it } else marks
             return null
         }
         return words

@@ -47,6 +47,12 @@ class DesktopMatcherTest {
     }
 
     @Test
+    fun aVersionIsAskedForByAllOfItsWords() {
+        val solo = Song(videoId = "13OcyTDR4D8", title = "I (Solo Version)", artist = "TAEYEON", thumbnailUrl = null)
+        assertEquals(listOf("i solo version taeyeon", "i solo version"), DesktopTrackMatcher.queries(solo))
+    }
+
+    @Test
     fun aLanguageVersionIsNotTakenForTheOriginal() {
         val target = Song(videoId = "p43JQCjf584", title = "TT", artist = "TWICE", thumbnailUrl = null, durationText = "3:34")
         val japanese = Song(videoId = "lossless:qobuz:1", title = "TT (Japanese Ver.)", artist = "Twice", thumbnailUrl = null, durationText = "3:34")
@@ -70,7 +76,7 @@ class DesktopMatcherTest {
         val queries = DesktopTrackMatcher.queries(youtubeRow)
 
         // The film, and the four-way credit, are not part of the question.
-        assertEquals(listOf("tera mera rishta version mithoon", "tera mera rishta version"), queries)
+        assertEquals(listOf("tera mera rishta new version mithoon", "tera mera rishta new version"), queries)
     }
 
     @Test

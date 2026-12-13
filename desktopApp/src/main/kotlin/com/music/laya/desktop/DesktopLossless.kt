@@ -55,9 +55,9 @@ internal object DesktopLossless {
     private fun keepSessionsAlive() {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
         scope.launch {
-            // As the phone does on every open: a session renewed now runs a full session from now,
-            // so it only lapses if the app stays closed that long.
-            LosslessProvider.all.forEach { provider -> runCatching { provider.session.renewEarly() } }
+            // No early renewal at launch (1.9.8's experiment): twice the broker refused the session
+            // right after one was accepted — Qobuz five minutes later, Tidal three seconds later —
+            // and asked for the captcha both times. Sessions are refreshed in their last hour only.
             while (true) {
                 LosslessProvider.all.forEach { provider ->
                     runCatching { provider.session.keepAlive() }

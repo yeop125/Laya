@@ -22,7 +22,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /** One catalogue row from a lossless provider, before a platform turns it into its own Song. */
@@ -152,9 +151,10 @@ sealed class LosslessProvider(val id: String, val label: String, appVersion: Str
                     // so, and the tier then stayed unavailable for every track — about a minute
                     // lost on each before LOSSLESS was even asked for, long enough to lose the race
                     // to YouTube outright. Not a refusal of the tier, but not worth asking again soon.
+                    // Unavailable on every day logged so far, so once is enough for this run.
                     if (!refused) {
-                        hiResPausedUntil = Clock.System.now() + HI_RES_PAUSE_MINUTES.minutes
-                        TrackLog.w(TAG, "Tidal: not asking for hi-res for $HI_RES_PAUSE_MINUTES minutes")
+                        hiResPausedUntil = Instant.DISTANT_FUTURE
+                        TrackLog.w(TAG, "Tidal: hi-res unavailable; asking for LOSSLESS only until restart")
                     }
                     null
                 }
@@ -171,7 +171,6 @@ sealed class LosslessProvider(val id: String, val label: String, appVersion: Str
         }
 
         private const val HI_RES_GIVE_UP_AFTER = 2
-        private const val HI_RES_PAUSE_MINUTES = 15
 
         /** Until when hi-res is not asked for, after the broker said it was unavailable. */
         @kotlin.concurrent.Volatile

@@ -7,9 +7,11 @@ import com.music.laya.platform.NetHttp
 import com.music.laya.platform.ioDispatcher
 import io.ktor.http.encodeURLParameter
 import kotlin.io.encoding.Base64
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +23,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -133,34 +136,33 @@ sealed class LosslessProvider(val id: String, val label: String, appVersion: Str
         // LOSSLESS (16/44.1). The broker answers with a plain FLAC URL or, more often now, a DASH
         // manifest of FLAC segments, which is saved where the player can open it.
         override suspend fun stream(trackId: String): LosslessStream? {
-            if (preferHiRes && hiResRefusals < HI_RES_GIVE_UP_AFTER && Clock.System.now() >= hiResPausedUntil) {
-                var refused = true
-                val hiRes = try {
-                    streamAt(trackId, "HI_RES_LOSSLESS")
-                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                    // Cancelled (a race lost, the app starting up): not an answer from anyone.
-                    throw cancel
-                } catch (verify: VerificationRequired) {
-                    throw verify
-                } catch (failure: Exception) {
-                    // Only the broker saying no counts as a refusal of the tier: a 4xx. A 5xx
-                    // ("Provider temporarily unavailable") or a network failure says nothing about it.
-                    refused = failure is ZarzException && HTTP_4XX.containsMatchIn(failure.message.orEmpty())
-                    TrackLog.w(TAG, "Tidal: no hi-res for $trackId (${failure.message}); asking for LOSSLESS")
-                    // "Provider temporarily unavailable": the broker retries it twice before saying
-                    // so, and the tier then stayed unavailable for every track — about a minute
-                    // lost on each before LOSSLESS was even asked for, long enough to lose the race
-                    // to YouTube outright. Not a refusal of the tier, but not worth asking again soon.
-                    // Unavailable on every day logged so far, so once is enough for this run.
-                    if (!refused) {
-                        hiResPausedUntil = Instant.DISTANT_FUTURE
-                        TrackLog.w(TAG, "Tidal: hi-res unavailable; asking for LOSSLESS only until restart")
+            if (preferHiRes && hiResRefusals < HI_RES_GIVE_UP_AFTER && hiResAvailable()) {
+                var refused = false
+                // Asked apart from this call and waited on for [HI_RES_WAIT_MS] only. Unbounded,
+                // the hi-res ask ("Provider temporarily unavailable", retried twice by the broker)
+                // took about a minute, and a race that stopped Tidal before then never saw the
+                // answer: every track lost to YouTube, and hi-res was never paused.
+                val attempt = hiResScope.async { runCatching { streamAt(trackId, "HI_RES_LOSSLESS") } }
+                val outcome = withTimeoutOrNull(HI_RES_WAIT_MS) { attempt.await() }
+                if (outcome == null) {
+                    attempt.cancel()
+                    pauseHiRes("no answer within ${HI_RES_WAIT_MS / 1_000}s")
+                } else {
+                    val hiRes = outcome.getOrElse { failure ->
+                        if (failure is VerificationRequired) throw failure
+                        if (failure is kotlinx.coroutines.CancellationException) throw failure
+                        // Only the broker saying no counts as a refusal of the tier: a 4xx. A 5xx
+                        // ("Provider temporarily unavailable") or a network failure says nothing about
+                        // the tier, but has been the answer on every day logged: not asked again soon.
+                        refused = failure is ZarzException && HTTP_4XX.containsMatchIn(failure.message.orEmpty())
+                        TrackLog.w(TAG, "Tidal: no hi-res for $trackId (${failure.message}); asking for LOSSLESS")
+                        if (!refused) pauseHiRes(failure.message.orEmpty())
+                        null
                     }
-                    null
-                }
-                if (hiRes != null) {
-                    hiResRefusals = 0
-                    return hiRes
+                    if (hiRes != null) {
+                        hiResRefusals = 0
+                        return hiRes
+                    }
                 }
                 if (refused) hiResRefusals++
                 if (hiResRefusals >= HI_RES_GIVE_UP_AFTER) {
@@ -172,9 +174,32 @@ sealed class LosslessProvider(val id: String, val label: String, appVersion: Str
 
         private const val HI_RES_GIVE_UP_AFTER = 2
 
-        /** Until when hi-res is not asked for, after the broker said it was unavailable. */
+        /** How long a hi-res ask is waited on before LOSSLESS is asked for instead. */
+        private const val HI_RES_WAIT_MS = 8_000L
+
+        /** How long hi-res is left alone once it was unavailable; remembered across restarts. */
+        private const val HI_RES_PAUSE_HOURS = 24
+
+        private const val HI_RES_PAUSE_KEY = "tidal_hi_res_paused_until"
+
+        private val hiResScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + ioDispatcher)
+
+        /** Until when hi-res is not asked for (epoch ms); read from the store once. */
         @kotlin.concurrent.Volatile
-        private var hiResPausedUntil: Instant = Instant.DISTANT_PAST
+        private var hiResPausedUntilMs: Long = -1L
+
+        private fun hiResAvailable(): Boolean {
+            if (hiResPausedUntilMs < 0) {
+                hiResPausedUntilMs = LosslessStore.read(HI_RES_PAUSE_KEY)?.toLongOrNull() ?: 0L
+            }
+            return Clock.System.now().toEpochMilliseconds() >= hiResPausedUntilMs
+        }
+
+        private fun pauseHiRes(why: String) {
+            hiResPausedUntilMs = (Clock.System.now() + HI_RES_PAUSE_HOURS.hours).toEpochMilliseconds()
+            runCatching { LosslessStore.write(HI_RES_PAUSE_KEY, hiResPausedUntilMs.toString()) }
+            TrackLog.w(TAG, "Tidal: hi-res unavailable ($why); asking for LOSSLESS only for $HI_RES_PAUSE_HOURS hours")
+        }
         private val HTTP_4XX = Regex("HTTP 4[0-9][0-9]")
 
         private suspend fun streamAt(trackId: String, quality: String): LosslessStream? {

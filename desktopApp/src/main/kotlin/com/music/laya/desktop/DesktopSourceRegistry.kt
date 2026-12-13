@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
@@ -669,17 +670,26 @@ internal object DesktopSourceRegistry {
             ?.await()
             ?: source.matches(song)
 
-    /** The first usable stream from any of [sources], each asked in parallel. */
+    /**
+     * The first usable stream from any of [sources], each asked in parallel.
+     *
+     * The legs run in the registry's own scope, not a child scope of this call: a child scope
+     * returns only once every child has finished, and a leg stopped mid-request (Tidal waiting on
+     * its broker) cannot finish until its blocking HTTP call does. The winner then sat behind the
+     * loser for up to its whole timeout — past the live race's own 20 s, which threw the winner
+     * away: "Qobuz answered first for 'Talk that Talk'", then "gave no answer within 20s".
+     * The losers are cancelled and left to wind down on their own.
+     */
     private suspend fun firstSubstitute(
         sources: List<SourceAdapter>,
         song: Song,
         quality: String?,
         accept: suspend (DesktopStream) -> Boolean = { true },
-    ): DesktopStream? = coroutineScope {
+    ): DesktopStream? {
         val names = mutableMapOf<Deferred<DesktopStream?>, String>()
         val running = sources
             .map { source ->
-                async { openBest(source, song, quality) }.also { names[it] = source.descriptor.name }
+                scope.async { openBest(source, song, quality) }.also { names[it] = source.descriptor.name }
             }
             .toMutableList()
         try {
@@ -688,21 +698,24 @@ internal object DesktopSourceRegistry {
                     running.forEach { candidate -> candidate.onAwait { candidate } }
                 }
                 running -= done
-                done.await()?.let { stream ->
-                    if (accept(stream)) {
-                        // The rest are stopped here without a word otherwise, which read as if
-                        // they had found nothing ("Tidal is never used").
-                        if (running.isNotEmpty()) {
-                            DesktopTrackLog.log(
-                                "${names[done]} answered first for '${song.title}'; " +
-                                    "${running.mapNotNull { names[it] }.joinToString()} still looking, stopped",
-                            )
-                        }
-                        return@coroutineScope stream
+                // A leg that failed or was stopped on its own is a leg with no answer; this call
+                // being cancelled is not, and ends here.
+                val stream = runCatching { done.await() }.getOrNull()
+                currentCoroutineContext().ensureActive()
+                if (stream == null) continue
+                if (accept(stream)) {
+                    // The rest are stopped here without a word otherwise, which read as if
+                    // they had found nothing ("Tidal is never used").
+                    if (running.isNotEmpty()) {
+                        DesktopTrackLog.log(
+                            "${names[done]} answered first for '${song.title}'; " +
+                                "${running.mapNotNull { names[it] }.joinToString()} still looking, stopped",
+                        )
                     }
+                    return stream
                 }
             }
-            null
+            return null
         } finally {
             running.forEach { it.cancel() }
         }

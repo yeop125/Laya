@@ -888,7 +888,7 @@ class DesktopPlaybackEngine(
      * outlasted the arming lead and left the marker on the scrubber with no transition behind it.
      * Whatever the race was still waiting on is swapped in when it answers; see [upgradeIncoming].
      */
-    private fun resolveUpcoming(song: Song, local: DesktopStream? = null) {
+    private fun resolveUpcoming(song: Song, local: DesktopStream? = null, retried: Boolean = false) {
         nextResolveJob = scope.launch {
             val askedAt = System.nanoTime()
             val resolved: Result<DesktopLiveResolution> = when {
@@ -924,6 +924,16 @@ class DesktopPlaybackEngine(
                     )
                 },
                 onFailure = { failure ->
+                    // Right after launch YouTube's extractor is still warming up and the first ask
+                    // can fail outright ("No enabled music source could play this track"); the
+                    // track itself resolves seconds later. Asked once more after a pause, so
+                    // Automix still has a deck to blend into.
+                    if (!retried && nextSong?.videoId == song.videoId) {
+                        DesktopTrackLog.log("could not resolve incoming '${song.title}' (${failure.message}); trying again shortly")
+                        delay(INCOMING_RETRY_MS)
+                        if (nextSong?.videoId == song.videoId) resolveUpcoming(song, local, retried = true)
+                        return@fold
+                    }
                     DesktopTrackLog.log("could not resolve incoming '${song.title}': ${failure.message}")
                     if (nextSong?.videoId == song.videoId) nextSong = null
                 },
@@ -2643,6 +2653,9 @@ class DesktopPlaybackEngine(
         private const val SWAP_PREBUFFER_SECONDS = 1
 
         /** How much of an upgrade is decoded before it is swapped in, timing the route. */
+        /** How long a failed incoming resolve waits before it is asked once more. */
+        private const val INCOMING_RETRY_MS = 8_000L
+
         private const val UPGRADE_PROBE_SECONDS = 4
 
         /** How long every track plays from YouTube after a lossless copy could not keep up. */

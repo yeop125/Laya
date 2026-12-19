@@ -696,6 +696,12 @@ compose.desktop {
         }.get()
         mainClass = composeMainClass
         jvmArgs("-Xmx512m")
+        // JavaCPP refuses any native allocation (an FFmpeg decoder opening) once the whole
+        // process's resident memory passes 4x the heap — 2 GB here — though most of that is
+        // ONNX Runtime's karaoke and Automix models, not JavaCPP's. With sing-along on it went
+        // past and the next track failed to open ("Physical memory usage is too high"). 0 turns
+        // that check off; JavaCPP's own allocations stay bounded by maxBytes.
+        jvmArgs("-Dorg.bytedeco.javacpp.maxPhysicalBytes=0")
         jvmArgs("-XX:+UseG1GC", "-XX:G1PeriodicGCInterval=20000", "-XX:G1PeriodicGCSystemLoadThreshold=0")
         jvmArgs("-Dlaya.version=$appVersion")
         if (desktopModuleIndexUrl.isNotBlank()) {

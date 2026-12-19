@@ -48,7 +48,19 @@ internal object DesktopUpdateChecker {
         }
     }
 
-    suspend fun check(): UpdateInfo? = runCatching {
+    /**
+     * Off in this build. It asks impin2rex/Laya, someone else's fork, and an update from there —
+     * downloaded and installed by [DesktopUpdater] on its own, automatic updates being on by
+     * default — would replace this build (its WireGuard, its Korean, its fixes) with theirs.
+     * This build is updated from its own releases instead.
+     */
+    suspend fun check(): UpdateInfo? {
+        DesktopTrackLog.log("update check: off in this build (it would install another fork's release)")
+        return null
+    }
+
+    @Suppress("unused")
+    private suspend fun checkUpstream(): UpdateInfo? = runCatching {
         val response = http.get(LATEST_RELEASE_URL) {
             header("Accept", "application/vnd.github+json")
         }

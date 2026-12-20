@@ -103,14 +103,57 @@ internal object DesktopLossless {
         }
         if (!failed && kotlinx.coroutines.currentCoroutineContext().isActive) {
             noCopy[key] = System.currentTimeMillis()
+            saveNoCopy()
         }
         return emptyList()
     }
 
-    /** Songs a catalogue answered without, by "KIND:videoId", and when; see [matches]. */
-    private val noCopy = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /**
+     * Songs a catalogue answered without, by "KIND:videoId", and when; see [matches]. Kept on disk:
+     * the app is open a couple of hours at a time, and a memory that ended with it asked again for
+     * the same songs every day.
+     */
+    private val noCopy: java.util.concurrent.ConcurrentHashMap<String, Long> by lazy { loadNoCopy() }
 
-    private const val NO_COPY_TTL_MS = 6 * 60 * 60_000L
+    /** A month: long enough to stop asking, short enough to catch a release added later. */
+    private const val NO_COPY_TTL_MS = 30L * 24 * 60 * 60_000L
+
+    private const val NO_COPY_MAX = 5_000
+
+    /**
+     * Bumped whenever the way a song is searched for or matched changes: an answer the old way got
+     * (a title once searched as "i version") is then asked again rather than trusted.
+     */
+    private const val MATCHER_REVISION = 1
+
+    private val noCopyKey = "lossless_no_copy_r$MATCHER_REVISION"
+
+    private fun loadNoCopy(): java.util.concurrent.ConcurrentHashMap<String, Long> {
+        val now = System.currentTimeMillis()
+        val map = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        runCatching {
+            DesktopPreferenceChunks.read(persistence().preferences, noCopyKey).orEmpty()
+                .split('\n')
+                .forEach { line ->
+                    val at = line.substringAfterLast('=', "").toLongOrNull() ?: return@forEach
+                    if (now - at < NO_COPY_TTL_MS) map[line.substringBeforeLast('=')] = at
+                }
+        }
+        return map
+    }
+
+    private fun saveNoCopy() {
+        runCatching {
+            val kept = noCopy.entries.sortedByDescending { it.value }.take(NO_COPY_MAX)
+            DesktopPreferenceChunks.write(
+                persistence().preferences,
+                noCopyKey,
+                kept.joinToString("\n") { "${it.key}=${it.value}" },
+            )
+        }
+    }
+
+    private fun persistence() = DesktopPersistence()
 
     /** [kind]'s catalogue rows for [query], as playable songs; none while unverified. Throws on a failed search. */
     suspend fun search(kind: DesktopSourceKind, query: String, limit: Int): List<Song> {

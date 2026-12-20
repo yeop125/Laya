@@ -212,9 +212,13 @@ internal object DesktopTrackMatcher {
             .replace('(', ',').replace(')', ',').replace('[', ',').replace(']', ',')
             .split(ARTIST_SEPARATOR)
             .map { name ->
-                name.split(WORD_SEPARATOR)
+                val words = name.split(WORD_SEPARATOR)
                     .map { it.replace(NON_ALNUM, "") }
-                    .filter { it.length > 1 }
+                    .filter { it.isNotEmpty() }
+                // Stray letters drop out of a longer name, but a one-letter name is still a name:
+                // dropped, an artist called "I" read as no artist at all, the artist check was
+                // skipped, and BTS's "봄날" played as someone else's "봄날" by I.
+                words.filter { it.length > 1 }.ifEmpty { words }
             }
             .filter { it.isNotEmpty() }
             .toSet()

@@ -53,6 +53,15 @@ class DesktopMatcherTest {
     }
 
     @Test
+    fun aOneLetterArtistIsStillAnotherArtist() {
+        val target = Song(videoId = "ZO1xdXOXarc", title = "봄날", artist = "BTS (방탄소년단)", thumbnailUrl = null, durationText = "4:34")
+        val other = Song(videoId = "lossless:tidal:1", title = "봄날", artist = "I", thumbnailUrl = null, durationText = "4:30")
+        assertNull(DesktopTrackMatcher.best(listOf(other), target))
+        val bts = Song(videoId = "lossless:tidal:2", title = "봄날", artist = "BTS", thumbnailUrl = null, durationText = "4:34")
+        assertNotNull(DesktopTrackMatcher.best(listOf(other, bts), target))
+    }
+
+    @Test
     fun aLanguageVersionIsNotTakenForTheOriginal() {
         val target = Song(videoId = "p43JQCjf584", title = "TT", artist = "TWICE", thumbnailUrl = null, durationText = "3:34")
         val japanese = Song(videoId = "lossless:qobuz:1", title = "TT (Japanese Ver.)", artist = "Twice", thumbnailUrl = null, durationText = "3:34")

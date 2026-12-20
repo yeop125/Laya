@@ -116,10 +116,10 @@ internal object DesktopLossless {
     private val noCopy: java.util.concurrent.ConcurrentHashMap<String, Long> by lazy { loadNoCopy() }
 
     /**
-     * Five months, as the listener asked: a song a catalogue lacks is not asked about again in that
+     * Three months, as the listener asked: a song a catalogue lacks is not asked about again in that
      * time, at the cost of a release it adds later being found only once that has passed.
      */
-    private const val NO_COPY_TTL_MS = 150L * 24 * 60 * 60_000L
+    private const val NO_COPY_TTL_MS = 90L * 24 * 60 * 60_000L
 
     private const val NO_COPY_MAX = 5_000
 

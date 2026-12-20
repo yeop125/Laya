@@ -506,7 +506,13 @@ class DesktopPlaybackEngine(
                     // real time, heard as a gap.
                     val durationMs = (track.decoder.durationUs ?: 0L) / 1_000
                     val aheadMs = latest.positionMs + SWAP_LEAD_MS
-                    val leadOk = latest.isPlaying && (durationMs <= 0 || aheadMs < durationMs - SWAP_LEAD_MS)
+                    // Going back because the playing copy is starving: no lead. The playhead then
+                    // crawls, and waiting for it to reach a point four seconds on kept the stutter
+                    // going for as long again ("swapping at 13024ms", heard only four seconds
+                    // later). The light copy comes in at the playhead, lined up by dropping what it
+                    // decoded before it.
+                    val leadOk = !isFallback && latest.isPlaying &&
+                        (durationMs <= 0 || aheadMs < durationMs - SWAP_LEAD_MS)
                     val startMs = if (leadOk) aheadMs else latest.positionMs
                     if (leadOk || kotlin.math.abs(latest.positionMs - positionMs) >= UPGRADE_RESEEK_THRESHOLD_MS) {
                         track.decoder.seek(startMs * 1_000)

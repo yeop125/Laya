@@ -91,7 +91,13 @@ private fun desktopMain() = application {
     // Closing puts the window away rather than ending the process, while there is a tray icon to
     // bring it back from — see [DesktopWindowVisibility].
     val visible by DesktopWindowVisibility.visible.collectAsState()
-    val state = rememberWindowState(width = 1_220.dp, height = 780.dp)
+    // Centred on the screen: left to the platform, Windows put it wherever it cascades new windows,
+    // which is near the top-left corner.
+    val state = rememberWindowState(
+        width = 1_220.dp,
+        height = 780.dp,
+        position = androidx.compose.ui.window.WindowPosition(androidx.compose.ui.Alignment.Center),
+    )
     LaunchedEffect(visible) {
         if (visible && state.isMinimized) {
             state.isMinimized = false

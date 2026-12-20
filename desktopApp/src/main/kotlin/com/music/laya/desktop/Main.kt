@@ -91,13 +91,25 @@ private fun desktopMain() = application {
     // Closing puts the window away rather than ending the process, while there is a tray icon to
     // bring it back from — see [DesktopWindowVisibility].
     val visible by DesktopWindowVisibility.visible.collectAsState()
-    // Centred on the screen: left to the platform, Windows put it wherever it cascades new windows,
-    // which is near the top-left corner.
+    // Where and how large it was last left; the first time, or when that place is no longer on any
+    // screen, centred (left to the platform, Windows cascaded it near the top-left corner).
+    val saved = remember { DesktopWindowBounds.load() }
     val state = rememberWindowState(
-        width = 1_220.dp,
-        height = 780.dp,
-        position = androidx.compose.ui.window.WindowPosition(androidx.compose.ui.Alignment.Center),
+        width = saved?.width?.dp ?: 1_220.dp,
+        height = saved?.height?.dp ?: 780.dp,
+        position = saved?.let { androidx.compose.ui.window.WindowPosition(it.x.dp, it.y.dp) }
+            ?: androidx.compose.ui.window.WindowPosition(androidx.compose.ui.Alignment.Center),
     )
+    // Kept as the window is moved or resized, so closing — to the tray or out — keeps the last one.
+    // Only an ordinary window: a maximized or fullscreen one keeps the place it will go back to.
+    LaunchedEffect(state) {
+        snapshotFlow { Triple(state.position, state.size, state.placement) }
+            .collect { (position, size, placement) ->
+                if (placement != androidx.compose.ui.window.WindowPlacement.Floating || state.isMinimized) return@collect
+                if (position !is androidx.compose.ui.window.WindowPosition.Absolute) return@collect
+                DesktopWindowBounds.save(position.x.value, position.y.value, size.width.value, size.height.value)
+            }
+    }
     LaunchedEffect(visible) {
         if (visible && state.isMinimized) {
             state.isMinimized = false
@@ -247,5 +259,35 @@ private fun desktopAppSettingsStore(): com.russhwolf.settings.Settings {
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
             )
         } }
+    }
+}
+
+/** The main window's last place and size, in dp, kept between runs. */
+private object DesktopWindowBounds {
+    data class Bounds(val x: Float, val y: Float, val width: Float, val height: Float)
+
+    private const val KEY = "main_window_bounds"
+    private val persistence = DesktopPersistence()
+
+    fun load(): Bounds? {
+        val parts = persistence.string(KEY).split(',').mapNotNull { it.trim().toFloatOrNull() }
+        if (parts.size != 4) return null
+        val bounds = Bounds(parts[0], parts[1], parts[2], parts[3])
+        if (bounds.width < 400f || bounds.height < 300f) return null
+        // A place on a monitor that is no longer there would open the window out of sight: it has to
+        // overlap some screen by a good part of its title bar.
+        val onScreen = runCatching {
+            java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.any { device ->
+                val area = device.defaultConfiguration.bounds
+                val top = java.awt.Rectangle(bounds.x.toInt(), bounds.y.toInt(), bounds.width.toInt(), 40)
+                area.intersection(top).let { !it.isEmpty && it.width >= 120 }
+            }
+        }.getOrDefault(false)
+        return bounds.takeIf { onScreen }
+    }
+
+    fun save(x: Float, y: Float, width: Float, height: Float) {
+        if (width < 400f || height < 300f) return
+        persistence.saveString(KEY, "$x,$y,$width,$height")
     }
 }

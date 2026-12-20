@@ -23,6 +23,7 @@ import com.music.laya.playback.smart.planTransition
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -272,6 +273,10 @@ class DesktopPlaybackEngine(
     // ---- the surface the application uses -------------------------------
 
     fun load(song: Song, playWhenReady: Boolean = true, startAtMs: Long = 0L) {
+        val now = System.currentTimeMillis()
+        // Started by hand within [RAPID_SKIP_MS] of the last one: the listener is skipping through.
+        skippingThrough = now - lastManualStartMs < RAPID_SKIP_MS
+        lastManualStartMs = now
         retryingSongId = null
         // A new track: what its predecessor's versions were playing is no longer wanted.
         versionStreams.clear()
@@ -335,15 +340,26 @@ class DesktopPlaybackEngine(
             // sitting right there.
             val localUrl = DesktopDownloadManager.savedFile(song)?.toAbsolutePath()?.toString()
             val resolved = localUrl?.let { Result.success(DesktopLiveResolution(DesktopStream(it))) }
-                ?: DesktopMusicSources.resolveLive(song, audioQuality, excludedSourceId, losslessAllowed = !losslessOnHold())
+                ?: if (skippingThrough && !losslessOnHold()) {
+                    DesktopMusicSources.resolveLive(
+                        song, audioQuality, excludedSourceId,
+                        losslessAllowed = false,
+                        losslessHeldBecause = "skipping through, lossless is asked for once it has played ${RAPID_SKIP_MS / 1_000}s",
+                    )
+                } else {
+                    DesktopMusicSources.resolveLive(song, audioQuality, excludedSourceId, losslessAllowed = !losslessOnHold())
+                }
+            val deferred = localUrl == null && skippingThrough && !losslessOnHold()
             resolved.fold(
                 onSuccess = { live ->
                     val opened = openTrack(song, live.stream, startAtMs)
                     opened.fold(
                         onSuccess = { track ->
-                            searchingBetterFor = song.videoId.takeIf { live.pendingSubstitute != null }
+                            val pending = live.pendingSubstitute
+                                ?: if (deferred) laterLookup(song, live.stream) { _state.value.song?.videoId == song.videoId } else null
+                            searchingBetterFor = song.videoId.takeIf { pending != null }
                             commands += Command.Start(track, playWhenReady)
-                            live.pendingSubstitute?.let { watchForUpgrade(song, it) }
+                            pending?.let { watchForUpgrade(song, it) }
                         },
                         onFailure = { failure -> retryAfterFailure(song, playWhenReady, live.stream, failure) },
                     )
@@ -646,6 +662,36 @@ class DesktopPlaybackEngine(
         "${track.song.videoId}|${track.stream.sourceId ?: "file"}|" +
             Integer.toHexString(track.stream.url.hashCode())
 
+    /** When the listener last started a track by hand; see [load]. */
+    @Volatile private var lastManualStartMs = 0L
+
+    /** The last start by hand came within [RAPID_SKIP_MS] of the one before: skipping through. */
+    @Volatile private var skippingThrough = false
+
+    /** An incoming track whose lossless search waits: the playing one was just picked by hand. */
+    private fun deferIncoming(local: DesktopStream?): Boolean =
+        local == null && !losslessOnHold() && msUntilSettled() > 0
+
+    /** How long until the track started by hand has played [RAPID_SKIP_MS]. */
+    private fun msUntilSettled(): Long =
+        (lastManualStartMs + RAPID_SKIP_MS - System.currentTimeMillis()).coerceAtLeast(0L)
+
+    /**
+     * The lossless search for [song], asked only after [waitMs] and only if [stillWanted] by then.
+     * Skipping through a queue ran Tidal's and Qobuz's searches for every track passed over — and
+     * for the one after each — through the broker, in bursts it answered with "429" and captchas.
+     */
+    private fun laterLookup(
+        song: Song,
+        playing: DesktopStream,
+        waitMs: Long = RAPID_SKIP_MS,
+        stillWanted: () -> Boolean,
+    ): Deferred<DesktopStream?> = scope.async {
+        delay(waitMs)
+        if (!stillWanted()) return@async null
+        DesktopMusicSources.upgradeFor(song, playing)
+    }
+
     /** The song and copy [swapStream] is opening, so a second search does not open it again. */
     @Volatile private var swappingIn: Pair<String, String>? = null
 
@@ -897,11 +943,17 @@ class DesktopPlaybackEngine(
     private fun resolveUpcoming(song: Song, local: DesktopStream? = null, retried: Boolean = false) {
         nextResolveJob = scope.launch {
             val askedAt = System.nanoTime()
+            val deferred = deferIncoming(local)
             val resolved: Result<DesktopLiveResolution> = when {
                 local != null -> Result.success(DesktopLiveResolution(local))
                 // Raced whether armed late or read ahead: the deck is ready on the first copy to
                 // answer, and a better one replaces it through [upgradeIncoming] before it is
                 // heard — so Automix blends into the FLAC without the deck waiting on a slow source.
+                deferred -> DesktopMusicSources.resolveLive(
+                    song, audioQuality,
+                    losslessAllowed = false,
+                    losslessHeldBecause = "the track before it was just picked; lossless is asked for if it is not skipped",
+                )
                 else -> DesktopMusicSources.resolveLive(song, audioQuality, losslessAllowed = !losslessOnHold())
             }
             resolved.fold(
@@ -920,7 +972,15 @@ class DesktopPlaybackEngine(
                                     " in ${(System.nanoTime() - askedAt) / 1_000_000}ms",
                             )
                             commands += Command.Upcoming(track)
-                            live.pendingSubstitute?.let { upgradeIncoming(song, track.stream, it) }
+                            val pending = live.pendingSubstitute
+                                ?: if (deferred) {
+                                    laterLookup(song, track.stream, waitMs = msUntilSettled()) {
+                                        nextSong?.videoId == song.videoId || _state.value.song?.videoId == song.videoId
+                                    }
+                                } else {
+                                    null
+                                }
+                            pending?.let { upgradeIncoming(song, track.stream, it) }
                         },
                         onFailure = { failure ->
                             DesktopTrackLog.log("could not open incoming '${song.title}': ${failure.message}")
@@ -2663,6 +2723,9 @@ class DesktopPlaybackEngine(
         private const val SWAP_PREBUFFER_SECONDS = 1
 
         /** How much of an upgrade is decoded before it is swapped in, timing the route. */
+        /** Picks by hand closer together than this are skipping through; see [load]. */
+        private const val RAPID_SKIP_MS = 10_000L
+
         /** How long before a blend the incoming deck is moved to its cue; see maybeStartCrossfade. */
         private const val PRE_CUE_LEAD_MS = 30_000L
 

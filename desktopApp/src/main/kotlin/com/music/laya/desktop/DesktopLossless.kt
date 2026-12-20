@@ -10,6 +10,7 @@ import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import io.ktor.http.Url
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import java.util.Base64
@@ -82,17 +83,34 @@ internal object DesktopLossless {
     suspend fun matches(kind: DesktopSourceKind, song: Song): List<Song> {
         val provider = provider(kind)
         if (!provider.session.verified.value || song.title.isBlank() || song.isVideo) return emptyList()
+        // A catalogue that answered every query without the song is not asked again for a while:
+        // each track was searched up to three times (the race, then two follow-ups), several
+        // queries a time, and bursts of that through the broker came back as "429" and, it seems,
+        // as captchas. A failed search is not remembered: that one is worth asking again.
+        val key = "${kind.name}:${song.videoId}"
+        val missedAt = noCopy[key]
+        if (missedAt != null && System.currentTimeMillis() - missedAt < NO_COPY_TTL_MS) return emptyList()
+        var failed = false
         for (query in DesktopTrackMatcher.queries(song)) {
             val candidates = runCatching { search(kind, query, 10) }
                 .onFailure {
+                    failed = true
                     DesktopTrackLog.log("${provider.label}: search '$query' failed: ${it.message}")
                     noteSourceFailure()
                 }
                 .getOrDefault(emptyList())
             DesktopTrackMatcher.ranked(candidates, song).ifEmpty { null }?.let { return it }
         }
+        if (!failed && kotlinx.coroutines.currentCoroutineContext().isActive) {
+            noCopy[key] = System.currentTimeMillis()
+        }
         return emptyList()
     }
+
+    /** Songs a catalogue answered without, by "KIND:videoId", and when; see [matches]. */
+    private val noCopy = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private const val NO_COPY_TTL_MS = 6 * 60 * 60_000L
 
     /** [kind]'s catalogue rows for [query], as playable songs; none while unverified. Throws on a failed search. */
     suspend fun search(kind: DesktopSourceKind, query: String, limit: Int): List<Song> {

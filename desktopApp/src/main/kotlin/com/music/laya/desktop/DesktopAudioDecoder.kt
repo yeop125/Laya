@@ -99,6 +99,24 @@ internal class DesktopAudioDecoder : DesktopSampleSource {
     /** Set once the container is exhausted, so the drain runs exactly once. */
     private var drained = false
 
+    /** Set by [abort]; FFmpeg polls it through [interrupt] while it waits on the network. */
+    private val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Held as a field: FFmpeg keeps only a native pointer to it. */
+    private val interrupt = object : org.bytedeco.ffmpeg.avformat.AVIOInterruptCB.Callback_Pointer() {
+        override fun call(opaque: Pointer?): Int = if (aborted.get()) 1 else 0
+    }
+
+    /**
+     * Makes a read that is blocked on the network return at once, from any thread. A copy given up
+     * on (a lossless stream that could not keep up) used to go on downloading until its read
+     * returned — up to its 15 s timeout — competing with the copy that replaced it: "Forever 약속"
+     * went back to YouTube and then stalled 13 s more. The decoder is closed afterwards as usual.
+     */
+    override fun abort() {
+        aborted.set(true)
+    }
+
     /** Live only while this decoder reads through windowed HTTP; see [open]. */
     private var rangeIo: DesktopRangeIo? = null
 
@@ -166,7 +184,9 @@ internal class DesktopAudioDecoder : DesktopSampleSource {
             av_dict_set(options, "protocol_whitelist", "file,http,https,tcp,tls,crypto,data,httpproxy", 0)
         }
 
-        val opened = if (windowed) windowedContext(url, headers) else AVFormatContext(null)
+        val opened = if (windowed) windowedContext(url, headers) else avformat_alloc_context()
+        // So [abort] can end a read that is waiting on the network; see there.
+        opened.interrupt_callback().callback(interrupt)
         // The code matters.
         val inputFormat: AVInputFormat? = when (transport?.lowercase()) {
             DesktopAddonStream.HLS -> av_find_input_format("hls")

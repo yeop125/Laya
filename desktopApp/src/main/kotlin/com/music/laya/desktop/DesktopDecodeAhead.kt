@@ -14,6 +14,9 @@ internal interface DesktopSampleSource {
     fun seek(micros: Long): Boolean
 
     fun close()
+
+    /** Ends a read in progress at once, from any thread; [close] follows on the reading thread. */
+    fun abort() {}
 }
 
 /**
@@ -133,6 +136,9 @@ internal class DesktopDecodeAhead(
 
     /** Stops decoding; the decoder itself is closed by the worker, once any read in flight returns. */
     fun close() {
+        // The worker may be stuck in a read; ending it lets the worker close the decoder now, and
+        // stops a stream nobody will hear from downloading on.
+        runCatching { source.abort() }
         lock.withLock {
             closed = true
             queue.clear()

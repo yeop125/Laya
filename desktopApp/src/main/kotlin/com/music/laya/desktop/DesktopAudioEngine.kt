@@ -2277,9 +2277,13 @@ class DesktopPlaybackEngine(
 
         val plan = transitionPlan(track, incoming.song, (incoming.decoder.durationUs ?: 0L) / 1_000, positionMs, duration)
         publishTransitionWindow(track, plan, duration)
-        // Move the incoming deck to its entry point as soon as the plan names one, well before the
-        // blend, so what it will play is already decoded when the blend starts.
-        if (plan.incomingCueTime > 0 && !plan.blocked) {
+        // Move the incoming deck to its entry point well before the blend, so what it will play is
+        // already decoded when the blend starts — but only in the blend's last [PRE_CUE_LEAD_MS].
+        // Moved as soon as the plan named a cue, the deck sat mid-song for minutes, and Next pressed
+        // in that time had to seek a lossless stream back to its start over the network: a couple
+        // of seconds of stutter and a fall back to YouTube ('마지막 사랑', '그대라는 시').
+        val untilBlendMs = (plan.transitionStart * 1_000).toLong() - positionMs
+        if (plan.incomingCueTime > 0 && !plan.blocked && untilBlendMs <= PRE_CUE_LEAD_MS) {
             val cueUs = (plan.incomingCueTime * 1_000_000).toLong()
             if (incoming.preCuedUs != cueUs) {
                 incoming.decoder.seek(cueUs)
@@ -2659,6 +2663,9 @@ class DesktopPlaybackEngine(
         private const val SWAP_PREBUFFER_SECONDS = 1
 
         /** How much of an upgrade is decoded before it is swapped in, timing the route. */
+        /** How long before a blend the incoming deck is moved to its cue; see maybeStartCrossfade. */
+        private const val PRE_CUE_LEAD_MS = 30_000L
+
         /** How long a failed incoming resolve waits before it is asked once more. */
         private const val INCOMING_RETRY_MS = 8_000L
 

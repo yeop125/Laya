@@ -200,4 +200,6 @@
     <string name="d_not_interested_songs">Songs ohne Interesse</string>
     <string name="d_not_interested_none">Hier erscheinen Songs, die du mit „Kein Interesse“ markierst</string>
     <string name="d_not_interested_count">%1$d Songs aus Radio, AutoPlay und Startseite ausgeschlossen</string>
+    <string name="d_sidebar_lossless_verified">%1$s · verifiziert</string>
+    <string name="d_sidebar_lossless_verify">%1$s verifizieren</string>
 </resources>

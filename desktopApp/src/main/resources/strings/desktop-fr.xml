@@ -200,4 +200,6 @@
     <string name="d_not_interested_songs">Titres sans intérêt</string>
     <string name="d_not_interested_none">Les titres marqués « Pas intéressé » apparaissent ici</string>
     <string name="d_not_interested_count">%1$d titres exclus de la radio, de la lecture auto et de l’accueil</string>
+    <string name="d_sidebar_lossless_verified">%1$s · vérifié</string>
+    <string name="d_sidebar_lossless_verify">Vérifier %1$s</string>
 </resources>

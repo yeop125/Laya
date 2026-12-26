@@ -198,4 +198,6 @@
     <string name="d_not_interested_songs">Lagu yang tidak diminati</string>
     <string name="d_not_interested_none">Lagu yang kamu tandai Tidak tertarik muncul di sini</string>
     <string name="d_not_interested_count">%1$d lagu tidak ditampilkan di radio, Putar Otomatis, dan Beranda</string>
+    <string name="d_sidebar_lossless_verified">%1$s · terverifikasi</string>
+    <string name="d_sidebar_lossless_verify">Verifikasi %1$s</string>
 </resources>

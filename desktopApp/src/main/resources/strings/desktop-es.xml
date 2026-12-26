@@ -200,4 +200,6 @@
     <string name="d_not_interested_songs">Canciones que no te interesan</string>
     <string name="d_not_interested_none">Aquí aparecen las canciones que marques como «No me interesa»</string>
     <string name="d_not_interested_count">%1$d canciones fuera de la radio, la reproducción automática y el inicio</string>
+    <string name="d_sidebar_lossless_verified">%1$s · verificado</string>
+    <string name="d_sidebar_lossless_verify">Verificar %1$s</string>
 </resources>

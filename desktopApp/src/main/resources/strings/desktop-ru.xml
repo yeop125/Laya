@@ -204,4 +204,6 @@
     <string name="d_not_interested_songs">Неинтересные треки</string>
     <string name="d_not_interested_none">Здесь появятся треки, отмеченные «Не интересно»</string>
     <string name="d_not_interested_count">Треков исключено из радио, автовоспроизведения и главной: %1$d</string>
+    <string name="d_sidebar_lossless_verified">%1$s · подтверждено</string>
+    <string name="d_sidebar_lossless_verify">Подтвердить %1$s</string>
 </resources>

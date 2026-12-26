@@ -177,6 +177,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Sort
@@ -891,6 +893,39 @@ fun LayaDesktopApp() {
         // Renews each session before it ends; a failure is a system notification.
         DesktopLosslessReminders.install(this)
     }
+    /**
+     * Verifies [kind] in the browser, with the dialog above showing how it goes: from the dialog's
+     * own button, and from the sidebar's Tidal/Qobuz rows, so a lapsed session needs no trip into
+     * Settings.
+     */
+    fun startReverify(kind: DesktopSourceKind) {
+        if (reverifying) return
+        val label = kind.label
+        lostLossless = kind
+        reverifying = true
+        reverifyError = null
+        reverifyJob = reverifyScope.launch {
+            DesktopLossless.provider(kind).session.forget()
+            runCatching { DesktopLossless.verify(kind) }
+                .onSuccess {
+                    if (DesktopLossless.verified(kind)) {
+                        val current = persistence.sourceConfigs()
+                        persistence.saveSourceConfigs(current.map { if (it.kind == kind) it.copy(enabled = true) else it })
+                        sourceConfigs = persistence.sourceConfigs()
+                        DesktopModuleSource.reload()
+                        lostLossless = null
+                    }
+                    reverifying = false
+                }
+                .onFailure {
+                    reverifying = false
+                    if (it !is kotlinx.coroutines.CancellationException) {
+                        DesktopTrackLog.log("$label: verification failed: ${it.message}")
+                        reverifyError = it.message ?: DesktopStrings["lossless_verify_failed", "Verification failed"]
+                    }
+                }
+        }
+    }
     lostLossless?.let { kind ->
         val label = kind.label
         AlertDialog(
@@ -915,31 +950,7 @@ fun LayaDesktopApp() {
             },
             confirmButton = {
                 if (!reverifying) {
-                    TextButton(onClick = {
-                        reverifying = true
-                        reverifyError = null
-                        reverifyJob = reverifyScope.launch {
-                            DesktopLossless.provider(kind).session.forget()
-                            runCatching { DesktopLossless.verify(kind) }
-                                .onSuccess {
-                                    if (DesktopLossless.verified(kind)) {
-                                        val current = persistence.sourceConfigs()
-                                        persistence.saveSourceConfigs(current.map { if (it.kind == kind) it.copy(enabled = true) else it })
-                                        sourceConfigs = persistence.sourceConfigs()
-                                        DesktopModuleSource.reload()
-                                        lostLossless = null
-                                    }
-                                    reverifying = false
-                                }
-                                .onFailure {
-                                    reverifying = false
-                                    if (it !is kotlinx.coroutines.CancellationException) {
-                                        DesktopTrackLog.log("$label: verification failed: ${it.message}")
-                                        reverifyError = it.message ?: DesktopStrings["lossless_verify_failed", "Verification failed"]
-                                    }
-                                }
-                        }
-                    }) { Text(DesktopStrings["d_lossless_verify_again", "Verify again"]) }
+                    TextButton(onClick = { startReverify(kind) }) { Text(DesktopStrings["d_lossless_verify_again", "Verify again"]) }
                 }
             },
             dismissButton = {
@@ -4045,6 +4056,7 @@ fun LayaDesktopApp() {
                         onOpenAccountPlaylist = { openShelfItem(it, PLAYLISTS_SHELF) },
                         onOpenLocalPlaylist = ::openPlaylist,
                         onOpenSettings = ::openSettings,
+                        onVerifyLossless = ::startReverify,
                         focusSearch = searchFocusRequested,
                         onSearchFocused = { searchFocusRequested = false },
                     )
@@ -5541,6 +5553,8 @@ private fun DesktopSidebar(
     onOpenAccountPlaylist: (ShelfItem) -> Unit,
     onOpenLocalPlaylist: (DesktopPlaylist) -> Unit,
     onOpenSettings: () -> Unit,
+    /** Verifies Tidal or Qobuz from the sidebar's rows; see [DesktopSidebarLosslessRow]. */
+    onVerifyLossless: (DesktopSourceKind) -> Unit,
     /** Search was picked: the sidebar's box is the page's field, so it takes the focus. */
     focusSearch: Boolean,
     onSearchFocused: () -> Unit,
@@ -5705,6 +5719,9 @@ private fun DesktopSidebar(
             if (hiddenSidebar.isNotEmpty()) {
                 DesktopSidebarRestoreRow(hiddenSidebar)
             }
+            // Tidal's and Qobuz's sessions, each with a way to verify it again right here.
+            DesktopSidebarLosslessRow(DesktopSourceKind.TIDAL, onVerifyLossless)
+            DesktopSidebarLosslessRow(DesktopSourceKind.QOBUZ, onVerifyLossless)
             DesktopSidebarItem(Icons.Rounded.Settings, "Settings", settingsOpen) {
                 onOpenSettings()
             }
@@ -5716,6 +5733,44 @@ private fun DesktopSidebar(
                 .width(1.dp)
                 .fillMaxHeight()
                 .background(desktopChromeDivider()),
+        )
+    }
+}
+
+/**
+ * One lossless source's session in the sidebar: "Tidal · verified", or "Verify Tidal" in the
+ * accent while it needs the check, which starts it on a click. Settings is no longer the only
+ * place to do that.
+ */
+@Composable
+private fun DesktopSidebarLosslessRow(kind: DesktopSourceKind, onVerify: (DesktopSourceKind) -> Unit) {
+    val verified by DesktopLossless.provider(kind).session.verified.collectAsState()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .desktopHoverFill()
+            .clip(RoundedCornerShape(7.dp))
+            .clickable { onVerify(kind) }
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (verified) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+            null,
+            tint = if (verified) DesktopSecondary else DesktopAccent,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            if (verified) {
+                DesktopStrings.format("d_sidebar_lossless_verified", kind.label, fallback = "${kind.label} · verified")
+            } else {
+                DesktopStrings.format("d_sidebar_lossless_verify", kind.label, fallback = "Verify ${kind.label}")
+            },
+            color = if (verified) DesktopSecondary else DesktopAccent,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

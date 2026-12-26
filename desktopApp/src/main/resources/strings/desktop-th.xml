@@ -198,4 +198,6 @@
     <string name="d_not_interested_songs">เพลงที่ไม่สนใจ</string>
     <string name="d_not_interested_none">เพลงที่คุณทำเครื่องหมายว่าไม่สนใจจะแสดงที่นี่</string>
     <string name="d_not_interested_count">ไม่แสดง %1$d เพลงในวิทยุ เล่นอัตโนมัติ และหน้าแรก</string>
+    <string name="d_sidebar_lossless_verified">%1$s · ยืนยันแล้ว</string>
+    <string name="d_sidebar_lossless_verify">ยืนยัน %1$s</string>
 </resources>

@@ -198,4 +198,6 @@
     <string name="d_not_interested_songs">興味なしの曲</string>
     <string name="d_not_interested_none">「興味なし」にした曲がここに表示されます</string>
     <string name="d_not_interested_count">%1$d曲をラジオ、自動再生、ホームから除外中</string>
+    <string name="d_sidebar_lossless_verified">%1$s · 認証済み</string>
+    <string name="d_sidebar_lossless_verify">%1$s を認証</string>
 </resources>

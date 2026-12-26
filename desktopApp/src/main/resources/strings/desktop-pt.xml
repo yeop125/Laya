@@ -200,4 +200,6 @@
     <string name="d_not_interested_songs">Músicas sem interesse</string>
     <string name="d_not_interested_none">As músicas marcadas como “Não tenho interesse” aparecem aqui</string>
     <string name="d_not_interested_count">%1$d músicas fora do rádio, da reprodução automática e do início</string>
+    <string name="d_sidebar_lossless_verified">%1$s · verificado</string>
+    <string name="d_sidebar_lossless_verify">Verificar %1$s</string>
 </resources>

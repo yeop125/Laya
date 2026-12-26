@@ -200,4 +200,6 @@
     <string name="d_not_interested_songs">Brani che non ti interessano</string>
     <string name="d_not_interested_none">Qui compaiono i brani segnati come «Non mi interessa»</string>
     <string name="d_not_interested_count">%1$d brani esclusi da radio, riproduzione automatica e Home</string>
+    <string name="d_sidebar_lossless_verified">%1$s · verificato</string>
+    <string name="d_sidebar_lossless_verify">Verifica %1$s</string>
 </resources>

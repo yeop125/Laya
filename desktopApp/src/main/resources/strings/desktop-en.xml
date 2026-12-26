@@ -202,4 +202,6 @@
     <string name="d_not_interested_songs">Not interested songs</string>
     <string name="d_not_interested_none">Songs you mark Not interested appear here</string>
     <string name="d_not_interested_count">%1$d songs kept out of radio, AutoPlay and Home</string>
+    <string name="d_sidebar_lossless_verified">%1$s · verified</string>
+    <string name="d_sidebar_lossless_verify">Verify %1$s</string>
 </resources>

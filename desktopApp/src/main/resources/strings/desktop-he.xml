@@ -202,4 +202,6 @@
     <string name="d_not_interested_songs">שירים שלא מעניינים</string>
     <string name="d_not_interested_none">שירים שסימנת „לא מעניין“ יופיעו כאן</string>
     <string name="d_not_interested_count">%1$d שירים לא יופיעו ברדיו, בהפעלה האוטומטית ובבית</string>
+    <string name="d_sidebar_lossless_verified">%1$s · מאומת</string>
+    <string name="d_sidebar_lossless_verify">אימות %1$s</string>
 </resources>

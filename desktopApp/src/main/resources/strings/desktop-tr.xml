@@ -200,4 +200,6 @@
     <string name="d_not_interested_songs">İlgilenmediğin şarkılar</string>
     <string name="d_not_interested_none">İlgilenmiyorum olarak işaretlediğin şarkılar burada görünür</string>
     <string name="d_not_interested_count">%1$d şarkı radyo, otomatik oynatma ve ana sayfa dışında tutuluyor</string>
+    <string name="d_sidebar_lossless_verified">%1$s · doğrulandı</string>
+    <string name="d_sidebar_lossless_verify">%1$s doğrula</string>
 </resources>

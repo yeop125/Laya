@@ -782,7 +782,8 @@ internal fun PlayerActionRow(
         // Sized for the wider of the two capsules — the three-up one — in both
         // states. Computed for whichever was on screen it would change as they
         // swap, and the lyrics and queue glyphs would slide with it.
-        val widestRow = BOTTOM_ACTION_SIZE * 2 + pillWidth(3)
+        // Both capsules side by side now (see below): output and party, and the playback modes.
+        val widestRow = BOTTOM_ACTION_SIZE * 2 + pillWidth(2) + PILLS_GAP + pillWidth(3)
         val edgeInset = ((maxWidth - widestRow) / 4).coerceAtLeast(0.dp)
         // 0 with the capsule centred between lyrics and queue, 1 with it moved
         // over to where the lyrics glyph sits. Read only while placing, so the
@@ -849,12 +850,28 @@ internal fun PlayerActionRow(
                         onToggleAutoplay = onToggleAutoplay,
                     )
                 } else {
-                    OutputPartyPill(
-                        onOutput = onOpenOutput,
-                        onParty = onListenTogether,
-                        onOpenMembers = onOpenListenTogetherMembers,
-                        videoToggle = videoToggle,
-                    )
+                    // The playback modes beside output and party, not only behind the overflow's
+                    // "More…" or while the queue is up: shuffle, repeat and AutoPlay are reached
+                    // for often enough to sit on the player itself.
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(PILLS_GAP),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        OutputPartyPill(
+                            onOutput = onOpenOutput,
+                            onParty = onListenTogether,
+                            onOpenMembers = onOpenListenTogetherMembers,
+                            videoToggle = videoToggle,
+                        )
+                        PlaybackModesPill(
+                            shuffleEnabled = shuffleEnabled,
+                            repeatMode = repeatMode,
+                            autoplayEnabled = autoplayEnabled,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onToggleAutoplay = onToggleAutoplay,
+                        )
+                    }
                 }
             }
             Box(Modifier.align(Alignment.CenterEnd)) {
@@ -1066,6 +1083,9 @@ private val PILL_PARTY_SIZE = 22.dp
 private val PILL_ICON_SIZE = 24.dp
 
 /** How wide a capsule of [segments] comes out, dividers included. */
+/** Between the output/party capsule and the playback modes beside it. */
+private val PILLS_GAP = 12.dp
+
 private fun pillWidth(segments: Int): Dp =
     PILL_SEGMENT_WIDTH * segments + 1.dp * (segments - 1)
 
